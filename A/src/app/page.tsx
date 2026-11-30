@@ -13,6 +13,13 @@ import { InstitutionalPartners } from "@/components/home/InstitutionalPartners";
 import { DonorsSection } from "@/components/home/DonorsSection";
 import { FAQSection } from "@/components/home/FAQSection";
 import { ModalProvider } from "@/context/ModalContext";
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  alternates: {
+    canonical: "https://www.viziuneurbanaploiesti.ro/",
+  },
+};
 
 export default function HomePage() {
   return (

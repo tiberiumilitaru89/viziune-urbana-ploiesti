@@ -1,6 +1,13 @@
 import React from "react";
 import Link from "next/link";
 import { Compass, Home, PhoneCall } from "lucide-react";
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Pagina nu a fost găsită",
+  alternates: { canonical: null },
+  robots: { index: false, follow: true },
+};
 
 export default function NotFoundPage() {
   return (
