@@ -323,6 +323,11 @@ test("[VUP-SEC-009] Single-hop canonical www redirect and disabled X-Powered-By 
     true,
     "vercel.app host must redirect directly to canonical www domain in a single hop"
   );
+  assert.equal(
+    /source:\s*"\/index",\s*destination:\s*"\/",\s*permanent:\s*true/.test(nextConfigContent),
+    true,
+    "/index must permanently (308) redirect to / to avoid a duplicate homepage URL"
+  );
 });
 
 test("[SEO-CANONICAL] Canonical is page-scoped: none in root layout, self-canonical per public route, noindex 404", () => {

@@ -100,6 +100,12 @@ const nextConfig: NextConfig = {
         destination: "https://www.viziuneurbanaploiesti.ro/:path*",
         permanent: true,
       },
+      {
+        // Vercel serves /index as the homepage (200); collapse the duplicate with a 308.
+        source: "/index",
+        destination: "/",
+        permanent: true,
+      },
     ];
   },
 };
