@@ -508,7 +508,28 @@ test("[Modulul 5] SEO Sitemap Hygiene (canonical www URLs only, zero hash/admin/
       assert.equal(entry.url.includes("#"), false, `Sitemap URL must not contain #hash: ${entry.url}`);
       assert.equal(entry.url.includes("/admin"), false, `Sitemap URL must not expose /admin: ${entry.url}`);
       assert.equal(entry.url.includes("/api"), false, `Sitemap URL must not expose /api: ${entry.url}`);
+      if (entry.lastModified !== undefined) {
+        const ageMs = Date.now() - new Date(entry.lastModified).getTime();
+        assert.equal(
+          ageMs > 60_000,
+          true,
+          `Sitemap lastModified must be a real content date, not request time: ${entry.url}`
+        );
+      }
     }
+
+    const urls = entries.map((e) => e.url);
+    assert.equal(new Set(urls).size, urls.length, "Sitemap must not contain duplicate URLs");
+    for (const route of ["/", "/status", "/arhiva-lucrari", "/formular-230"]) {
+      assert.equal(
+        urls.includes(`https://www.viziuneurbanaploiesti.ro${route}`),
+        true,
+        `Sitemap must include key route ${route}`
+      );
+    }
+
+    const footer = fs.readFileSync(path.join(projectRoot, "src", "components", "layout", "Footer.tsx"), "utf8");
+    assert.equal(footer.includes('href="/status"'), true, "Footer must link /status (crawl path to dossier tracker)");
   } finally {
     if (prevSiteUrl === undefined) delete process.env.NEXT_PUBLIC_SITE_URL;
     else process.env.NEXT_PUBLIC_SITE_URL = prevSiteUrl;

@@ -77,6 +77,11 @@ export function Footer() {
                 </Link>
               </li>
               <li>
+                <Link href="/status" className="text-slate-700 hover:text-amber-800 transition-colors">
+                  Urmărește Stadiul Dosarului
+                </Link>
+              </li>
+              <li>
                 <Link href="/#asociatii" className="text-slate-700 hover:text-amber-800 transition-colors">
                   Registrul Public al Asociațiilor
                 </Link>
