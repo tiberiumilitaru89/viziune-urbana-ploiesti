@@ -92,9 +92,9 @@ export const metadata: Metadata = {
   authors: [{ name: "Asociația Viziune Urbană Ploiești" }],
   creator: "Asociația Viziune Urbană Ploiești",
   publisher: "Asociația Viziune Urbană Ploiești",
-  alternates: {
-    canonical: "https://www.viziuneurbanaploiesti.ro",
-  },
+  // Canonical is intentionally NOT set here: a root-layout canonical is inherited by every
+  // route without its own override (incl. not-found and /index), pointing them to the homepage.
+  // Each page declares its own canonical (homepage: src/app/page.tsx).
   robots: {
     index: true,
     follow: true,

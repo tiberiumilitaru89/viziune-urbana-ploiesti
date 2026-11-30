@@ -325,6 +325,43 @@ test("[VUP-SEC-009] Single-hop canonical www redirect and disabled X-Powered-By 
   );
 });
 
+test("[SEO-CANONICAL] Canonical is page-scoped: none in root layout, self-canonical per public route, noindex 404", () => {
+  const appDir = path.join(projectRoot, "src", "app");
+  const read = (...p) => fs.readFileSync(path.join(appDir, ...p), "utf8");
+
+  assert.equal(
+    /canonical\s*:/.test(read("layout.tsx")),
+    false,
+    "Root layout must not declare a canonical (it is inherited by not-found and every un-overridden route)"
+  );
+  assert.equal(
+    read("page.tsx").includes('canonical: "https://www.viziuneurbanaploiesti.ro/"'),
+    true,
+    "Homepage must declare its own canonical"
+  );
+
+  const notFound = read("not-found.tsx");
+  assert.equal(/index:\s*false/.test(notFound), true, "not-found must be noindex");
+  assert.equal(/canonical:\s*null/.test(notFound), true, "not-found must not emit a canonical");
+
+  const publicRoutes = fs
+    .readdirSync(appDir, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && fs.existsSync(path.join(appDir, d.name, "page.tsx")))
+    .map((d) => d.name)
+    .filter((name) => name !== "admin" && name !== "api");
+  assert.equal(publicRoutes.length >= 1, true, "Expected public routes under src/app");
+
+  for (const route of publicRoutes) {
+    const layoutPath = path.join(appDir, route, "layout.tsx");
+    const source = fs.existsSync(layoutPath) ? fs.readFileSync(layoutPath, "utf8") : read(route, "page.tsx");
+    assert.equal(
+      source.includes(`canonical: "https://www.viziuneurbanaploiesti.ro/${route}"`),
+      true,
+      `Route /${route} must declare a self-referencing www canonical`
+    );
+  }
+});
+
 test("[VUP-SEC-010] HTTP security headers, __Host- cookie prefix & removed unused anon client", () => {
   const proxyContent = fs.readFileSync(path.join(projectRoot, "src", "proxy.ts"), "utf8");
   const nextConfigContent = fs.readFileSync(path.join(projectRoot, "next.config.ts"), "utf8");
