@@ -1,5 +1,6 @@
 import "server-only";
 import { extractTrustedClientIp } from "@/lib/security-utils";
+import { getKvConfig, kvPipeline } from "@/lib/kv";
 
 /**
  * In-Memory Sliding Window Rate Limiter
@@ -54,7 +55,25 @@ export type RateLimitResult = {
   readonly allowed: boolean;
   readonly remaining: number;
   readonly resetInMs: number;
+  /** true când blocarea provine din indisponibilitatea store-ului distribuit (fail-closed), nu din depășirea limitei */
+  readonly degraded?: boolean;
 };
+
+export type RateLimitOptions = {
+  /**
+   * Impune store-ul distribuit în producție: fără KV configurat, cererea este blocată (fail-closed)
+   * în loc de fallback la contorul per-instanță (care nu limitează nimic pe serverless).
+   */
+  readonly requireDistributed?: boolean;
+};
+
+function isProductionRuntime(): boolean {
+  return process.env.NODE_ENV === "production";
+}
+
+function degradedBlock(windowMs: number): RateLimitResult {
+  return { allowed: false, remaining: 0, resetInMs: windowMs, degraded: true };
+}
 
 export function checkRateLimit(
   key: string,
@@ -88,77 +107,80 @@ export function checkRateLimit(
 /**
  * Rate limiter distribuit hibrid (Upstash Redis / Vercel KV REST API + Fallback In-Memory)
  * Asigură persistența limitării între instanțele Serverless concurente.
+ *
+ * Fail-closed în producție: excepție, timeout, status non-2xx (401/429/5xx) sau răspuns malformat
+ * de la KV => cerere blocată cu `degraded: true`. Fallback-ul în memorie rămâne doar în dev/test.
  */
 export async function checkRateLimitAsync(
   key: string,
   limit: number,
-  windowMs: number
+  windowMs: number,
+  options: RateLimitOptions = {}
 ): Promise<RateLimitResult> {
-  const kvUrl = (
-    process.env.UPSTASH_REDIS_REST_URL ||
-    process.env.KV_REST_API_URL ||
-    ""
-  ).trim();
-  const kvToken = (
-    process.env.UPSTASH_REDIS_REST_TOKEN ||
-    process.env.KV_REST_API_TOKEN ||
-    ""
-  ).trim();
+  const kv = getKvConfig();
 
-  if (kvUrl && kvToken) {
-    try {
-      const windowSeconds = Math.max(1, Math.ceil(windowMs / 1000));
-      const redisKey = `vup:rl:${key}`;
-      const res = await fetch(`${kvUrl.replace(/\/$/, "")}/pipeline`, {
-        method: "POST",
-        signal: AbortSignal.timeout(1500),
-        headers: {
-          Authorization: `Bearer ${kvToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify([
-          ["INCR", redisKey],
-          ["EXPIRE", redisKey, windowSeconds, "NX"],
-          ["PTTL", redisKey],
-        ]),
-      });
-
-      if (res.ok) {
-        const data = (await res.json()) as Array<{ result?: number }>;
-        const currentCount = Number(data?.[0]?.result ?? 1);
-        const pttl = Number(data?.[2]?.result ?? windowMs);
-        const resetInMs = pttl > 0 ? pttl : windowMs;
-
-        if (currentCount > limit) {
-          setBoundedStoreEntry(key, { count: currentCount, resetAt: Date.now() + resetInMs });
-          return {
-            allowed: false,
-            remaining: 0,
-            resetInMs,
-          };
-        }
-
-        setBoundedStoreEntry(key, { count: currentCount, resetAt: Date.now() + resetInMs });
-        return {
-          allowed: true,
-          remaining: Math.max(0, limit - currentCount),
-          resetInMs,
-        };
-      }
-    } catch {
-      // În producție, dacă KV e configurat dar nu răspunde → fail-closed (blocare)
-      if (process.env.NODE_ENV === "production") {
-        return {
-          allowed: false,
-          remaining: 0,
-          resetInMs: windowMs,
-        };
-      }
-      // Fallback determinist la store-ul din memorie doar în development/test
+  if (!kv) {
+    if (options.requireDistributed && isProductionRuntime()) {
+      return degradedBlock(windowMs);
     }
+    return checkRateLimit(key, limit, windowMs);
   }
 
-  return checkRateLimit(key, limit, windowMs);
+  const windowSeconds = Math.max(1, Math.ceil(windowMs / 1000));
+  const redisKey = `vup:rl:${key}`;
+  const results = await kvPipeline(kv, [
+    ["INCR", redisKey],
+    ["EXPIRE", redisKey, windowSeconds, "NX"],
+    ["PTTL", redisKey],
+  ]);
+  const currentCount = results ? Number(results[0]?.result) : NaN;
+
+  if (!results || !Number.isFinite(currentCount)) {
+    if (isProductionRuntime()) {
+      return degradedBlock(windowMs);
+    }
+    return checkRateLimit(key, limit, windowMs);
+  }
+
+  const pttl = Number(results[2]?.result ?? windowMs);
+  const resetInMs = Number.isFinite(pttl) && pttl > 0 ? pttl : windowMs;
+  setBoundedStoreEntry(key, { count: currentCount, resetAt: Date.now() + resetInMs });
+
+  if (currentCount > limit) {
+    return { allowed: false, remaining: 0, resetInMs };
+  }
+  return { allowed: true, remaining: Math.max(0, limit - currentCount), resetInMs };
+}
+
+/**
+ * Citește contorul curent fără a-l incrementa. Fail-closed în producție: `degraded: true`
+ * dacă KV nu răspunde corect (apelantul tratează ca „necunoscut => restrictiv”).
+ */
+export async function peekRateLimitCountAsync(
+  key: string
+): Promise<{ readonly count: number; readonly degraded: boolean }> {
+  const kv = getKvConfig();
+  if (!kv) {
+    const record = store.get(key);
+    const count = record && Date.now() <= record.resetAt ? record.count : 0;
+    return { count, degraded: false };
+  }
+  const results = await kvPipeline(kv, [["GET", `vup:rl:${key}`]]);
+  if (!results) {
+    return { count: 0, degraded: isProductionRuntime() };
+  }
+  const raw = results[0]?.result;
+  const count = raw === null || raw === undefined ? 0 : Number(raw);
+  if (!Number.isFinite(count)) return { count: 0, degraded: isProductionRuntime() };
+  return { count, degraded: false };
+}
+
+/** Resetează un contor (ex. după autentificare reușită). */
+export async function resetRateLimitAsync(key: string): Promise<void> {
+  store.delete(key);
+  const kv = getKvConfig();
+  if (!kv) return;
+  await kvPipeline(kv, [["DEL", `vup:rl:${key}`]]);
 }
 
 export function getClientIp(req: Request): string {

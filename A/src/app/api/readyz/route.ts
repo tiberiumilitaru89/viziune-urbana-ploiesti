@@ -11,6 +11,19 @@ export async function GET(req: Request) {
   // Rate-limit: maxim 30 apeluri / minut per IP
   const ip = getClientIp(req);
   const rl = await checkRateLimitAsync(`readyz:${ip}`, 30, 60 * 1000);
+  if (rl.degraded) {
+    // Store-ul distribuit (KV) e indisponibil: raportăm starea reală, nu un fals 429.
+    logStructured("warn", "readyz_rate_limit_store_unavailable", { correlationId });
+    return NextResponse.json(
+      {
+        status: "degraded",
+        service: "viziune-urbana-ploiesti",
+        reason: "rate_limit_store_unavailable",
+        timestamp: new Date().toISOString(),
+      },
+      { status: 503, headers: { "Cache-Control": "no-store", "X-Correlation-ID": correlationId } }
+    );
+  }
   if (!rl.allowed) {
     return NextResponse.json(
       { status: "rate_limited", service: "viziune-urbana-ploiesti" },

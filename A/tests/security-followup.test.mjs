@@ -197,3 +197,123 @@ test("[FIX-09] CNP mask keeps only the last 3 digits; non-matching values are fu
     assert.equal(rows[0].cnp, CNP_FULLY_MASKED, "Legacy/unexpected plaintext must never be listed in clear");
   });
 });
+
+// ---------------------------------------------------------------------------
+// SEC-002: KV non-2xx = fail-closed în producție
+// ---------------------------------------------------------------------------
+const KV_ENV = {
+  KV_REST_API_URL: "https://kv.stub.invalid",
+  KV_REST_API_TOKEN: "kv-token-stub",
+  UPSTASH_REDIS_REST_URL: undefined,
+  UPSTASH_REDIS_REST_TOKEN: undefined,
+};
+
+async function withFetch(handler, fn) {
+  const prev = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    calls.push({ url, body: init?.body ? String(init.body) : "" });
+    return handler(url, init);
+  };
+  try {
+    return await fn(calls);
+  } finally {
+    globalThis.fetch = prev;
+  }
+}
+
+async function withEnvAsync(vars, fn) {
+  const prev = {};
+  for (const k of Object.keys(vars)) {
+    prev[k] = process.env[k];
+    if (vars[k] === undefined) delete process.env[k];
+    else process.env[k] = vars[k];
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const k of Object.keys(vars)) {
+      if (prev[k] === undefined) delete process.env[k];
+      else process.env[k] = prev[k];
+    }
+  }
+}
+
+const jsonRes = (body, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+test("[FIX-05a] Rate limiter: KV 401/429/5xx/malformed => blocked (degraded) in production, memory fallback in dev", async () => {
+  const { checkRateLimitAsync } = await import("../src/lib/rateLimit.ts");
+
+  for (const status of [401, 429, 500, 503]) {
+    await withEnvAsync({ ...KV_ENV, NODE_ENV: "production" }, () =>
+      withFetch(() => jsonRes({ error: "nope" }, status), async () => {
+        const rl = await checkRateLimitAsync(`t-kv-${status}`, 5, 60_000);
+        assert.equal(rl.allowed, false, `KV ${status} must fail closed in production`);
+        assert.equal(rl.degraded, true);
+      })
+    );
+  }
+
+  await withEnvAsync({ ...KV_ENV, NODE_ENV: "production" }, () =>
+    withFetch(() => jsonRes({ not: "an array" }), async () => {
+      const rl = await checkRateLimitAsync("t-kv-malformed", 5, 60_000);
+      assert.equal(rl.allowed, false);
+      assert.equal(rl.degraded, true);
+    })
+  );
+
+  await withEnvAsync({ ...KV_ENV, NODE_ENV: "production" }, () =>
+    withFetch(() => jsonRes([{ result: 1 }, { result: 1 }, { result: 59_000 }]), async () => {
+      const rl = await checkRateLimitAsync("t-kv-ok", 5, 60_000);
+      assert.equal(rl.allowed, true);
+      assert.equal(rl.degraded, undefined);
+    })
+  );
+
+  await withEnvAsync({ ...KV_ENV, NODE_ENV: "test" }, () =>
+    withFetch(() => jsonRes({ error: "down" }, 500), async () => {
+      const rl = await checkRateLimitAsync("t-kv-dev", 5, 60_000);
+      assert.equal(rl.allowed, true, "Dev/test falls back to the in-memory limiter");
+    })
+  );
+});
+
+test("[FIX-05b] Session revocation check: KV non-2xx => treated as revoked in production", async () => {
+  const auth = await import("../src/lib/auth.ts");
+  await withEnvAsync(
+    { ...KV_ENV, NODE_ENV: "test", ADMIN_SECRET: STUB_ADMIN_SECRET, ADMIN_PASSWORD: LONG_OK, ADMIN_PASSWORD_SCRYPT_HASH: undefined },
+    async () => {
+      const token = auth.createSessionToken();
+      for (const status of [401, 429, 500]) {
+        await withEnvAsync({ NODE_ENV: "production" }, () =>
+          withFetch(() => jsonRes({ error: "x" }, status), async () => {
+            assert.equal(await auth.isSessionTokenRevokedAsync(token), true, `KV ${status} must deny in production`);
+          })
+        );
+      }
+      await withEnvAsync({ NODE_ENV: "production" }, () =>
+        withFetch(() => jsonRes([{ result: null }]), async () => {
+          assert.equal(await auth.isSessionTokenRevokedAsync(token), false, "Healthy KV, not revoked => allowed");
+        })
+      );
+      await withFetch(() => jsonRes({ error: "x" }, 500), async () => {
+        assert.equal(await auth.isSessionTokenRevokedAsync(token), false, "Dev keeps local-only fallback");
+      });
+    }
+  );
+});
+
+test("[FIX-05c] readyz reports 503 degraded (not 429) when KV is down", async () => {
+  const readyz = await import("../src/app/api/readyz/route.ts");
+  await withEnvAsync({ ...KV_ENV, NODE_ENV: "production" }, () =>
+    withFetch(() => jsonRes({ error: "down" }, 503), async () => {
+      const res = await readyz.GET(new Request("https://www.viziuneurbanaploiesti.ro/api/readyz"));
+      assert.equal(res.status, 503);
+      const body = await res.json();
+      assert.equal(body.status, "degraded");
+      assert.equal(body.reason, "rate_limit_store_unavailable");
+    })
+  );
+});

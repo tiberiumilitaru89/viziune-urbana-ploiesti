@@ -2,6 +2,7 @@ import "server-only";
 import crypto from "crypto";
 import { logStructured } from "./logger";
 import { getAdminEnvStatus, parseScryptHash } from "../env";
+import { getKvConfig, kvPipeline } from "./kv";
 
 export const LEGACY_SESSION_COOKIE_NAME = "vup_admin_session";
 export const SESSION_COOKIE_NAME =
@@ -17,21 +18,6 @@ const MAX_PASSWORD_BYTES = 128;
 
 // Registru local în memorie al sesiunilor revocate (dublat distribuit în Upstash/Vercel KV când e configurat)
 const revokedNonces = new Map<string, number>();
-
-function getKvConfig(): { kvUrl: string; kvToken: string } | null {
-  const kvUrl = (
-    process.env.UPSTASH_REDIS_REST_URL ||
-    process.env.KV_REST_API_URL ||
-    ""
-  ).trim();
-  const kvToken = (
-    process.env.UPSTASH_REDIS_REST_TOKEN ||
-    process.env.KV_REST_API_TOKEN ||
-    ""
-  ).trim();
-  if (!kvUrl || !kvToken) return null;
-  return { kvUrl: kvUrl.replace(/\/$/, ""), kvToken };
-}
 
 /**
  * Fail-closed pentru TOATE căile admin: dacă secretele admin sunt invalide (ex. ADMIN_PASSWORD
@@ -209,19 +195,11 @@ export async function revokeSessionToken(token: string | null | undefined): Prom
   if (!kv) return;
 
   const remainingSeconds = Math.max(1, Math.ceil((session.exp - Date.now()) / 1000));
-  try {
-    await fetch(`${kv.kvUrl}/pipeline`, {
-      method: "POST",
-      signal: AbortSignal.timeout(1500),
-      headers: {
-        Authorization: `Bearer ${kv.kvToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify([
-        ["SET", `vup:revoked:${nonceHash}`, "1", "EX", remainingSeconds],
-      ]),
-    });
-  } catch {
+  const results = await kvPipeline(kv, [
+    ["SET", `vup:revoked:${nonceHash}`, "1", "EX", remainingSeconds],
+  ]);
+  if (!results) {
+    // Revocarea locală rămâne activă; alte instanțe ar putea accepta token-ul până la expirare.
     logStructured("warn", "admin_session_kv_revoke_failed");
   }
 }
@@ -236,29 +214,21 @@ export async function isSessionTokenRevokedAsync(token: string | null | undefine
   const kv = getKvConfig();
   if (!kv) return false;
 
-  try {
-    const res = await fetch(`${kv.kvUrl}/pipeline`, {
-      method: "POST",
-      signal: AbortSignal.timeout(1500),
-      headers: {
-        Authorization: `Bearer ${kv.kvToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify([["GET", `vup:revoked:${nonceHash}`]]),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as Array<{ result?: string | null }>;
-      if (data?.[0]?.result === "1") {
-        addLocalRevokedNonce(nonceHash, session.exp);
-        return true;
-      }
-    }
-  } catch {
-    // În producție cu KV configurat, eroarea = sesiune potențial revocată → fail-closed
+  const results = await kvPipeline(kv, [["GET", `vup:revoked:${nonceHash}`]]);
+  if (!results) {
+    // KV configurat dar indisponibil / non-2xx (401/429/5xx) / răspuns malformat:
+    // în producție starea de revocare este necunoscută => tratăm sesiunea ca revocată (deny).
     if (process.env.NODE_ENV === "production") {
+      logStructured("warn", "admin_session_kv_check_failed_deny");
       return true;
     }
-    // Graceful fallback la revocarea locală doar în development
+    // Graceful fallback la revocarea locală doar în development/test
+    return false;
+  }
+
+  if (results[0]?.result === "1") {
+    addLocalRevokedNonce(nonceHash, session.exp);
+    return true;
   }
 
   return false;
