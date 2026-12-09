@@ -103,7 +103,8 @@ export async function POST(req: Request) {
       return applyPrivateNoStoreHeaders(response);
     }
 
-    // action === "login": Protecție Rate-Limiting distribuită împotriva atacurilor Brute-Force (5 încercări / 15 minute)
+    // action === "login": Protecție Rate-Limiting distribuită împotriva atacurilor Brute-Force
+    // Strat 1: per IP (5 încercări / 15 minute)
     const rateLimitKey = `admin-login:${ip}`;
     const limit = await checkRateLimitAsync(rateLimitKey, 5, 15 * 60 * 1000);
 
@@ -114,6 +115,20 @@ export async function POST(req: Request) {
           {
             success: false,
             error: `Prea multe încercări eșuate de autentificare. Încercați din nou peste ${waitMinutes} minute.`,
+          },
+          { status: 429 }
+        )
+      );
+    }
+
+    // Strat 2: plafon GLOBAL (maxim 30 încercări / 15 minute, indiferent de IP)
+    const globalLimit = await checkRateLimitAsync("admin-login:global", 30, 15 * 60 * 1000);
+    if (!globalLimit.allowed) {
+      return applyPrivateNoStoreHeaders(
+        NextResponse.json(
+          {
+            success: false,
+            error: "Autentificarea este temporar indisponibilă. Încercați din nou peste câteva minute.",
           },
           { status: 429 }
         )

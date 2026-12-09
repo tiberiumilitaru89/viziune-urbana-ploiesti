@@ -1,11 +1,23 @@
 import { NextResponse } from "next/server";
 import { getCorrelationId, logStructured } from "@/lib/logger";
 import { supabaseAdmin } from "@/lib/supabase";
+import { checkRateLimitAsync, getClientIp } from "@/lib/rateLimit";
 
 const READYZ_TIMEOUT_MS = 3_000;
 
 export async function GET(req: Request) {
   const correlationId = getCorrelationId(req);
+
+  // Rate-limit: maxim 30 apeluri / minut per IP
+  const ip = getClientIp(req);
+  const rl = await checkRateLimitAsync(`readyz:${ip}`, 30, 60 * 1000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { status: "rate_limited", service: "viziune-urbana-ploiesti" },
+      { status: 429, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), READYZ_TIMEOUT_MS);
 

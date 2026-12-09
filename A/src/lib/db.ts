@@ -610,6 +610,12 @@ export type RawFormular230Row = {
   readonly status: Formular230Entry["status"];
 };
 
+function maskCnp(cnp: string): string {
+  // Mascare doar pentru CNP-uri reale (13 cifre pornind cu 1-8)
+  if (!cnp || !/^[1-8]\d{12}$/.test(cnp)) return cnp || "—";
+  return `${cnp.substring(0, 3)}******${cnp.substring(9)}`;
+}
+
 function safeDecryptField(
   value: string,
   rowId: string,
@@ -623,6 +629,19 @@ function safeDecryptField(
   }
 }
 
+/**
+ * Decriptează un singur câmp PII cu log de acces pentru audit trail.
+ * NU se folosește pentru listare — doar pentru acces punctual (ex. detalii înregistrare).
+ */
+export function decryptFormular230Field(
+  rowId: string,
+  field: "cnp" | "signatureDataUrl",
+  encryptedValue: string
+): string {
+  logStructured("info", "formular_230_pii_access", { rowId, field });
+  return safeDecryptField(encryptedValue, rowId, field);
+}
+
 export function mapAndDecryptFormular230Rows(
   rows: readonly RawFormular230Row[]
 ): Formular230Entry[] {
@@ -632,7 +651,7 @@ export function mapAndDecryptFormular230Rows(
     lastName: f.last_name,
     firstName: f.first_name,
     initialaTata: f.initiala_tata ?? undefined,
-    cnp: safeDecryptField(f.cnp, f.id, "cnp"),
+    cnp: maskCnp(safeDecryptField(f.cnp, f.id, "cnp")),
     email: f.email,
     phone: f.phone,
     address: f.address,

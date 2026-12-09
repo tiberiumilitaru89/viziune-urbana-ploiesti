@@ -54,7 +54,12 @@ function getSecretKey(): string {
       .digest("hex");
   }
 
-  // În mediul local/test fără ADMIN_SECRET, derivăm determinist prin HMAC-SHA256 cu salt de domeniu separat
+  // În mediul local/test fără ADMIN_SECRET, necesită aprobare explicită ALLOW_INSECURE_DEV_SECRETS=1
+  if (process.env.ALLOW_INSECURE_DEV_SECRETS !== "1") {
+    throw new Error(
+      "EROARE DE SECURITATE: ADMIN_SECRET lipsește în mediul de dezvoltare. Setați ALLOW_INSECURE_DEV_SECRETS=1 doar pentru depanare locală."
+    );
+  }
   const testSeed = process.env.COMPUTERNAME || "vup-local-test";
   return crypto
     .createHmac("sha256", "vup-dev-test-domain-salt-v1")
@@ -230,7 +235,11 @@ export async function isSessionTokenRevokedAsync(token: string | null | undefine
       }
     }
   } catch {
-    // Graceful fallback la revocarea locală dacă KV nu răspunde
+    // În producție cu KV configurat, eroarea = sesiune potențial revocată → fail-closed
+    if (process.env.NODE_ENV === "production") {
+      return true;
+    }
+    // Graceful fallback la revocarea locală doar în development
   }
 
   return false;

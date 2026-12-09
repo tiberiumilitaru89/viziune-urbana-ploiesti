@@ -151,17 +151,6 @@ export async function POST(req: Request) {
               recipientName: validated.name,
               registrationNumber: dosarNumber,
               type: "audit_request",
-              details: [
-                { label: "Număr Dosar Alocat", value: dosarNumber },
-                { label: "Reprezentant Asociație", value: validated.name },
-                { label: "Imobil / Bloc", value: validated.building },
-                { label: "Adresă Înregistrată", value: validated.address },
-                {
-                  label: "Link Urmărire Live",
-                  value: `https://www.viziuneurbanaploiesti.ro/status?q=${dosarNumber}`,
-                },
-                { label: "Data Înregistrării", value: new Date().toLocaleDateString("ro-RO") },
-              ],
             }).catch(() =>
               logStructured("warn", "audit_request_citizen_email_failed", { correlationId })
             );

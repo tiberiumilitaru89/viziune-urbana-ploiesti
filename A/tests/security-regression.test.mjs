@@ -438,6 +438,8 @@ test("[VUP-SEC-011] Supabase build-safety without secrets vs. production runtime
         ...minimalEnv,
         NODE_ENV: "production",
         NEXT_PHASE: "phase-production-build",
+        ADMIN_PASSWORD: "vup-build-placeholder-16chars",
+        ADMIN_PASSWORD_SCRYPT_HASH: "scrypt:deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
       },
       encoding: "utf8",
     }
@@ -460,7 +462,7 @@ test("[VUP-SEC-011] Supabase build-safety without secrets vs. production runtime
         NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co",
         ADMIN_SECRET: "9f4c8a2e7b1d6f3a5c8e0b2d4f6a8c1e3b5d7f9a1c3e5b7d9f0a2c4e6b8d0f2a",
         PII_ENCRYPTION_KEY: "3e7a1c5f9b2d4e8a6c0f2b4d6e8a0c2f4b6d8e0a2c4f6b8d0e2a4c6f8b0d2e4a",
-        ADMIN_PASSWORD: "test-password",
+        ADMIN_PASSWORD: "test-password-vup-16chars",
       },
       encoding: "utf8",
     }
@@ -483,7 +485,7 @@ test("[VUP-SEC-011] Supabase build-safety without secrets vs. production runtime
         SUPABASE_SERVICE_ROLE_KEY: "service-role-test-key",
         ADMIN_SECRET: "9f4c8a2e7b1d6f3a5c8e0b2d4f6a8c1e3b5d7f9a1c3e5b7d9f0a2c4e6b8d0f2a",
         PII_ENCRYPTION_KEY: "3e7a1c5f9b2d4e8a6c0f2b4d6e8a0c2f4b6d8e0a2c4f6b8d0e2a4c6f8b0d2e4a",
-        ADMIN_PASSWORD: "test-password",
+        ADMIN_PASSWORD: "test-password-vup-16chars",
       },
       encoding: "utf8",
     }
@@ -643,7 +645,8 @@ test("[SEC-AUDIT-01] encryptPII always encrypts enc:v1: inputs, PNG signature va
   assert.equal(decryptedRows.length, 2, "One corrupted row must not wipe out remaining rows");
   assert.equal(decryptedRows[0].cnp, "[EROARE DECRIPTARE]");
   assert.equal(decryptedRows[0].signatureDataUrl, "");
-  assert.equal(decryptedRows[1].cnp, "1890101290016");
+  // CNP-ul valid este mascat în listă — pentru valoarea completă se folosește decryptFormular230Field
+  assert.equal(decryptedRows[1].cnp, "189******0016");
   assert.equal(decryptedRows[1].signatureDataUrl, validPng);
 });
 

@@ -42,6 +42,13 @@ function getEncryptionKey(): Buffer {
     }
   }
 
+  if (!configuredPiiKey && process.env.NODE_ENV !== "production") {
+    if (process.env.ALLOW_INSECURE_DEV_SECRETS !== "1") {
+      throw new Error(
+        "EROARE DE SECURITATE: PII_ENCRYPTION_KEY lipsește în mediul de dezvoltare. Setați ALLOW_INSECURE_DEV_SECRETS=1 doar pentru depanare locală."
+      );
+    }
+  }
   const rawSecret =
     configuredPiiKey ||
     (process.env.NODE_ENV !== "production" ? "vup-dev-fallback-pii-key-not-for-prod" : "");

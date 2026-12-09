@@ -277,13 +277,6 @@ export async function POST(req: Request) {
               recipientName: `${validatedData.firstName} ${validatedData.lastName}`,
               registrationNumber: regNumber,
               type: "formular_230",
-              details: [
-                { label: "Contribuabil", value: `${validatedData.firstName} ${validatedData.lastName}` },
-                { label: "Localitate", value: `${validatedData.city}, ${validatedData.county}` },
-                { label: "Opțiune Redirecționare", value: validatedData.distributeFor2Years ? "2 Ani Fiscali" : "1 An Fiscal" },
-                { label: "Mod Depunere", value: validatedData.consentBorderou ? "Borderou Colectiv Asociație la ANAF Prahova" : "Depunere Individuală" },
-                { label: "Data Înregistrării", value: new Date().toLocaleDateString("ro-RO") },
-              ],
             }).catch(() =>
               logStructured("warn", "formular_230_citizen_email_failed", { correlationId })
             );

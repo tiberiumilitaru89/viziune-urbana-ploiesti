@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isRequestAuthenticatedAsync } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase";
 import { stripImageMetadata, verifySameOriginRequest } from "@/lib/security-utils";
+import { checkRateLimitAsync, getClientIp } from "@/lib/rateLimit";
 import crypto from "crypto";
 import {
   applyPrivateNoStoreHeaders,
@@ -97,6 +98,21 @@ export async function POST(req: NextRequest) {
         })
       );
     }
+  }
+
+  // 3. Rate-limit pe upload (maxim 20 upload-uri / 10 minute)
+  const ip = getClientIp(req);
+  const uploadLimit = await checkRateLimitAsync(`admin-upload:${ip}`, 20, 10 * 60 * 1000);
+  if (!uploadLimit.allowed) {
+    return applyPrivateNoStoreHeaders(
+      createProblemResponse({
+        status: 429,
+        title: "Too Many Requests",
+        detail: "Prea multe upload-uri recente. Încercați din nou peste câteva minute.",
+        instance: "/api/admin/upload",
+        correlationId,
+      })
+    );
   }
 
   try {

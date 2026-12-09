@@ -115,7 +115,8 @@ export function extractTrustedClientIp(req: Request): string {
     }
   }
 
-  return "127.0.0.1";
+  // Nu se returnează fallback — apelantul trebuie să gestioneze IP-ul lipsă
+  return "0.0.0.0";
 }
 
 function getAllowedHosts(): Set<string> {
@@ -216,7 +217,17 @@ export function isValidPngSignatureDataUrl(value: string): boolean {
     bytes[14] === 0x44 &&
     bytes[15] === 0x52;
 
-  return hasPngSig && hasIhdr;
+  if (!hasPngSig || !hasIhdr) return false;
+
+  // Verificare dimensiuni IHDR: width (bytes 16-19), height (bytes 20-23)
+  if (bytes.length < 24) return false;
+  const width = (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19];
+  const height = (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23];
+  if (width === 0 || height === 0 || width > 2000 || height > 1000) {
+    return false;
+  }
+
+  return true;
 }
 
 /**

@@ -146,7 +146,15 @@ export async function checkRateLimitAsync(
         };
       }
     } catch {
-      // Fallback determinist la store-ul din memorie dacă KV nu răspunde în 1.5s
+      // În producție, dacă KV e configurat dar nu răspunde → fail-closed (blocare)
+      if (process.env.NODE_ENV === "production") {
+        return {
+          allowed: false,
+          remaining: 0,
+          resetInMs: windowMs,
+        };
+      }
+      // Fallback determinist la store-ul din memorie doar în development/test
     }
   }
 

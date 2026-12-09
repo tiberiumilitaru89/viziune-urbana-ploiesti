@@ -207,8 +207,25 @@ export type CitizenConfirmationPayload = {
   recipientName: string;
   registrationNumber: string;
   type: "formular_230" | "audit_request";
-  details: { label: string; value: string | number | undefined | null }[];
 };
+
+// Plafon global zilnic pentru emailuri de confirmare către cetățeni
+let citizenEmailDailyCount = 0;
+let citizenEmailDailyWindow = "";
+const CITIZEN_EMAIL_DAILY_CAP = 200;
+
+function checkCitizenEmailGlobalDailyCap(): boolean {
+  const today = new Date().toISOString().slice(0, 10);
+  if (citizenEmailDailyWindow !== today) {
+    citizenEmailDailyCount = 0;
+    citizenEmailDailyWindow = today;
+  }
+  if (citizenEmailDailyCount >= CITIZEN_EMAIL_DAILY_CAP) {
+    return false;
+  }
+  citizenEmailDailyCount += 1;
+  return true;
+}
 
 export async function sendCitizenConfirmation(payload: CitizenConfirmationPayload): Promise<boolean> {
   const apiKey = process.env.RESEND_API_KEY;
@@ -219,6 +236,12 @@ export async function sendCitizenConfirmation(payload: CitizenConfirmationPayloa
   const sanitizedToEmail = sanitizeHeader(payload.toEmail);
 
   if (!sanitizedToEmail || !sanitizedToEmail.includes("@")) {
+    return false;
+  }
+
+  // Plafon global zilnic — previne abuzul de email
+  if (!checkCitizenEmailGlobalDailyCap()) {
+    logStructured("warn", "citizen_email_global_daily_cap_reached", { cap: CITIZEN_EMAIL_DAILY_CAP });
     return false;
   }
 
@@ -245,17 +268,6 @@ export async function sendCitizenConfirmation(payload: CitizenConfirmationPayloa
 
   const safeRecipientName = escapeHtml(payload.recipientName);
   const safeRegistrationNumber = escapeHtml(payload.registrationNumber);
-
-  const rowsHtml = payload.details
-    .map(
-      (f) => `
-      <tr style="border-bottom: 1px solid #e2e8f0;">
-        <td style="padding: 10px 14px; font-weight: bold; color: #1e293b; width: 40%; background: #f8fafc;">${escapeHtml(f.label)}</td>
-        <td style="padding: 10px 14px; color: #334155; font-family: sans-serif;">${escapeHtml(f.value ?? "-")}</td>
-      </tr>
-    `
-    )
-    .join("");
 
   const emailHtml = `
     <!DOCTYPE html>
@@ -291,10 +303,6 @@ export async function sendCitizenConfirmation(payload: CitizenConfirmationPayloa
                 ${safeRegistrationNumber}
               </span>
             </div>
-
-            <table style="width: 100%; border-collapse: collapse; font-size: 13px; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; margin-top: 16px;">
-              ${rowsHtml}
-            </table>
 
             <div style="margin-top: 24px; padding: 18px; background: #fafaf9; border-radius: 8px; border-left: 4px solid #c48834;">
               <div style="font-size: 13px; font-weight: bold; color: #071330; margin-bottom: 6px;">

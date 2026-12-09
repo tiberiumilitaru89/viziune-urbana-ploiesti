@@ -14,7 +14,6 @@ const envSchema = z
     NEXT_PUBLIC_SITE_URL: z.string().url().default("http://localhost:3000"),
     ADMIN_SECRET: z.string().min(32).optional(),
     PII_ENCRYPTION_KEY: z.string().min(32).optional(),
-    // TODO(SEC-AUDIT-03): Crește pragul la min(12) imediat după rotirea ADMIN_PASSWORD în Vercel & .env.local
     ADMIN_PASSWORD: z.string().min(1).max(128).optional(),
     ADMIN_PASSWORD_SCRYPT_HASH: z.string().min(32).optional(),
     SUPABASE_SERVICE_ROLE_KEY: z.string().min(1).optional(),
@@ -67,13 +66,16 @@ const envSchema = z
         const hasScryptHash = Boolean(
           data.ADMIN_PASSWORD_SCRYPT_HASH && data.ADMIN_PASSWORD_SCRYPT_HASH.trim().length >= 32
         );
-        return hasPlainPassword || hasScryptHash;
+        if (!hasPlainPassword && !hasScryptHash) return false;
+        // Dacă se folosește parolă plain-text (fără scrypt hash), impune minim 16 caractere
+        if (hasPlainPassword && !hasScryptHash && data.ADMIN_PASSWORD!.trim().length < 16) return false;
+        return true;
       }
       return true;
     },
     {
       message:
-        "În producție este obligatorie configurarea ADMIN_PASSWORD sau ADMIN_PASSWORD_SCRYPT_HASH.",
+        "În producție, ADMIN_PASSWORD trebuie să aibă minim 16 caractere sau folosește ADMIN_PASSWORD_SCRYPT_HASH.",
       path: ["ADMIN_PASSWORD"],
     }
   );
