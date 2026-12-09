@@ -265,23 +265,16 @@ export async function POST(req: Request) {
         );
 
         if (validatedData.email) {
-          const normalizedEmail = validatedData.email.trim().toLowerCase();
-          const emailLimit = await checkRateLimitAsync(
-            `email-confirm:${normalizedEmail}`,
-            3,
-            60 * 60 * 1000
-          );
-          if (emailLimit.allowed) {
-            await sendCitizenConfirmation({
-              toEmail: validatedData.email,
-              recipientName: `${validatedData.firstName} ${validatedData.lastName}`,
-              registrationNumber: regNumber,
-              type: "formular_230",
-            }).catch(() =>
-              logStructured("warn", "formular_230_citizen_email_failed", { correlationId })
-            );
-          } else {
-            logStructured("warn", "formular_230_citizen_email_rate_limited", { correlationId });
+          // Plafoanele anti-abuz (per destinatar/IP/domeniu/global, în KV) sunt aplicate în sendCitizenConfirmation.
+          // Corpul emailului NU include date introduse de solicitant (salut fix, fără nume).
+          const sent = await sendCitizenConfirmation({
+            toEmail: validatedData.email,
+            registrationNumber: regNumber,
+            type: "formular_230",
+            clientIp: ip,
+          }).catch(() => false);
+          if (!sent) {
+            logStructured("warn", "formular_230_citizen_email_not_sent", { correlationId });
           }
         }
       } catch (err) {

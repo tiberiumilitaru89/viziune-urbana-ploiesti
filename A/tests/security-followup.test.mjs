@@ -548,3 +548,108 @@ test("[FIX-03] Admin list never selects or decrypts signatures (on-demand only v
     );
   });
 });
+
+// ---------------------------------------------------------------------------
+// SEC-003 / MED-2: email cetățean fără date controlate de atacator; plafoane în KV (fail-closed prod)
+// ---------------------------------------------------------------------------
+const EMAIL_ENV_BASE = {
+  RESEND_API_KEY: "re_test_stub",
+  NOTIFICATION_FROM_EMAIL: undefined,
+  KV_REST_API_URL: undefined,
+  KV_REST_API_TOKEN: undefined,
+  UPSTASH_REDIS_REST_URL: undefined,
+  UPSTASH_REDIS_REST_TOKEN: undefined,
+};
+
+test("[FIX-06a] Citizen email body uses a fixed greeting and never includes submitter-controlled name", async () => {
+  const email = await import("../src/lib/email.ts");
+  const src = fs.readFileSync(path.join(projectRoot, "src", "lib", "email.ts"), "utf8");
+  assert.equal(src.includes("recipientName"), false, "recipientName must be gone from the citizen email path");
+
+  await withEnvAsync({ ...EMAIL_ENV_BASE, NODE_ENV: "test" }, () =>
+    withFetch(() => jsonRes({ id: "email_1" }), async (calls) => {
+      const evilName = '<a href="https://phish.example">Câștigați 1000 lei</a>';
+      const ok = await email.sendCitizenConfirmation({
+        toEmail: "victim1@example.ro",
+        registrationNumber: "VUP-F230-ABC123",
+        type: "formular_230",
+        clientIp: "203.0.113.201",
+        recipientName: evilName, // câmp vechi: trebuie ignorat complet
+      });
+      assert.equal(ok, true);
+      const resend = calls.find((c) => c.url === "https://api.resend.com/emails");
+      assert.ok(resend);
+      const html = JSON.parse(resend.body).html;
+      assert.ok(html.includes("Bună ziua,"));
+      assert.equal(html.includes("phish.example"), false);
+      assert.equal(html.includes("Câștigați"), false);
+    })
+  );
+});
+
+test("[FIX-06b] Production without KV: citizen email is not sent (fail-closed cap)", async () => {
+  const email = await import("../src/lib/email.ts");
+  await withEnvAsync({ ...EMAIL_ENV_BASE, NODE_ENV: "production" }, () =>
+    withFetch(() => jsonRes({ id: "x" }), async (calls) => {
+      const ok = await email.sendCitizenConfirmation({
+        toEmail: "victim2@example.ro",
+        registrationNumber: "VUP-1",
+        type: "audit_request",
+        clientIp: "203.0.113.202",
+      });
+      assert.equal(ok, false);
+      assert.equal(calls.length, 0, "No Resend call when the distributed cap is unavailable");
+    })
+  );
+});
+
+// Rulat înaintea FIX-06c: acela oglindește contoare KV în store-ul local al procesului.
+test("[FIX-06d] Per-recipient-domain and per-IP caps (dev fallback store)", async () => {
+  const email = await import("../src/lib/email.ts");
+  await withEnvAsync({ ...EMAIL_ENV_BASE, NODE_ENV: "test" }, async () => {
+    for (let i = 0; i < email.CITIZEN_EMAIL_LIMITS.perRecipientDomainDaily; i++) {
+      const r = await email.checkCitizenEmailCaps(`user${i}@flood-domain.example`, `192.0.2.${(i % 200) + 1}`);
+      assert.equal(r.allowed, true, `domain send ${i + 1}`);
+    }
+    const blocked = await email.checkCitizenEmailCaps("another@flood-domain.example", "192.0.2.250");
+    assert.deepEqual(blocked, { allowed: false, reason: "domain" });
+
+    for (let i = 0; i < email.CITIZEN_EMAIL_LIMITS.perIpHourly; i++) {
+      assert.equal((await email.checkCitizenEmailCaps(`ip${i}@d${i}.example`, "198.51.100.99")).allowed, true);
+    }
+    assert.deepEqual(await email.checkCitizenEmailCaps("ipx@dx.example", "198.51.100.99"), { allowed: false, reason: "ip" });
+  });
+});
+
+test("[FIX-06c] Production with KV: global daily cap and KV errors block sending", async () => {
+  const email = await import("../src/lib/email.ts");
+  const kvEnv = { ...EMAIL_ENV_BASE, NODE_ENV: "production", KV_REST_API_URL: "https://kv.stub.invalid", KV_REST_API_TOKEN: "kv-token-stub" };
+
+  await withEnvAsync(kvEnv, () =>
+    withFetch(
+      (url, init) => {
+        if (url.startsWith("https://kv.stub.invalid")) {
+          const isGlobal = String(init?.body || "").includes("email-citizen:global:");
+          return jsonRes([{ result: isGlobal ? 201 : 1 }, { result: 1 }, { result: 3_600_000 }]);
+        }
+        return jsonRes({ id: "x" });
+      },
+      async (calls) => {
+        const ok = await email.sendCitizenConfirmation({ toEmail: "v3@example.ro", registrationNumber: "R", type: "formular_230", clientIp: "198.51.100.3" });
+        assert.equal(ok, false, "Global daily cap (200) reached in KV => not sent");
+        assert.equal(calls.some((c) => c.url.includes("resend.com")), false);
+      }
+    )
+  );
+
+  await withEnvAsync(kvEnv, () =>
+    withFetch(
+      (url) => (url.startsWith("https://kv.stub.invalid") ? jsonRes({ error: "rate limited" }, 429) : jsonRes({ id: "x" })),
+      async (calls) => {
+        const ok = await email.sendCitizenConfirmation({ toEmail: "v4@example.ro", registrationNumber: "R", type: "formular_230", clientIp: "198.51.100.4" });
+        assert.equal(ok, false, "KV 429 => fail-closed, no email");
+        assert.equal(calls.some((c) => c.url.includes("resend.com")), false);
+      }
+    )
+  );
+});

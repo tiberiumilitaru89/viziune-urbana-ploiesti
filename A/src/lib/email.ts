@@ -1,5 +1,7 @@
 import "server-only";
+import crypto from "node:crypto";
 import { logStructured } from "./logger";
+import { checkRateLimitAsync } from "./rateLimit";
 
 /**
  * Serviciu Centralizat de Notificări Email pentru Asociația Viziune Urbană Ploiești
@@ -204,27 +206,54 @@ export async function sendAdminNotification(payload: EmailNotificationPayload): 
 
 export type CitizenConfirmationPayload = {
   toEmail: string;
-  recipientName: string;
   registrationNumber: string;
   type: "formular_230" | "audit_request";
+  /** IP-ul de încredere al expeditorului formularului (pentru plafonul per IP). */
+  clientIp?: string;
 };
 
-// Plafon global zilnic pentru emailuri de confirmare către cetățeni
-let citizenEmailDailyCount = 0;
-let citizenEmailDailyWindow = "";
-const CITIZEN_EMAIL_DAILY_CAP = 200;
+/**
+ * Plafoane anti-abuz pentru emailurile către cetățeni (SEC-003 / MED-2).
+ * Distribuite în KV; în producție fără KV sau cu KV indisponibil => NU se trimite (fail-closed).
+ * Contorul per-instanță în memorie este folosit doar în afara producției (fallback din rateLimit).
+ */
+export const CITIZEN_EMAIL_LIMITS = {
+  globalDaily: 200,
+  perRecipientDomainDaily: 40,
+  perIpHourly: 5,
+  perRecipientHourly: 3,
+} as const;
 
-function checkCitizenEmailGlobalDailyCap(): boolean {
+const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+
+function hashKeyPart(value: string): string {
+  return crypto.createHash("sha256").update(value).digest("hex").slice(0, 32);
+}
+
+export async function checkCitizenEmailCaps(
+  toEmail: string,
+  clientIp: string | undefined
+): Promise<{ allowed: boolean; reason?: string }> {
+  const normalized = toEmail.trim().toLowerCase();
+  const domain = normalized.slice(normalized.lastIndexOf("@") + 1);
   const today = new Date().toISOString().slice(0, 10);
-  if (citizenEmailDailyWindow !== today) {
-    citizenEmailDailyCount = 0;
-    citizenEmailDailyWindow = today;
+  const opts = { requireDistributed: true } as const;
+
+  const checks: Array<[string, string, number, number]> = [
+    ["recipient", `email-citizen:to:${hashKeyPart(normalized)}`, CITIZEN_EMAIL_LIMITS.perRecipientHourly, HOUR_MS],
+    ["ip", `email-citizen:ip:${hashKeyPart(clientIp || "unknown")}`, CITIZEN_EMAIL_LIMITS.perIpHourly, HOUR_MS],
+    ["domain", `email-citizen:domain:${today}:${hashKeyPart(domain)}`, CITIZEN_EMAIL_LIMITS.perRecipientDomainDaily, DAY_MS],
+    ["global", `email-citizen:global:${today}`, CITIZEN_EMAIL_LIMITS.globalDaily, DAY_MS],
+  ];
+
+  for (const [reason, key, limit, windowMs] of checks) {
+    const rl = await checkRateLimitAsync(key, limit, windowMs, opts);
+    if (!rl.allowed) {
+      return { allowed: false, reason: rl.degraded ? "store_unavailable" : reason };
+    }
   }
-  if (citizenEmailDailyCount >= CITIZEN_EMAIL_DAILY_CAP) {
-    return false;
-  }
-  citizenEmailDailyCount += 1;
-  return true;
+  return { allowed: true };
 }
 
 export async function sendCitizenConfirmation(payload: CitizenConfirmationPayload): Promise<boolean> {
@@ -239,9 +268,10 @@ export async function sendCitizenConfirmation(payload: CitizenConfirmationPayloa
     return false;
   }
 
-  // Plafon global zilnic — previne abuzul de email
-  if (!checkCitizenEmailGlobalDailyCap()) {
-    logStructured("warn", "citizen_email_global_daily_cap_reached", { cap: CITIZEN_EMAIL_DAILY_CAP });
+  // Plafoane distribuite (global zilnic, per domeniu destinatar, per IP, per destinatar)
+  const caps = await checkCitizenEmailCaps(sanitizedToEmail, payload.clientIp);
+  if (!caps.allowed) {
+    logStructured("warn", "citizen_email_cap_reached", { reason: caps.reason, type: payload.type });
     return false;
   }
 
@@ -266,7 +296,6 @@ export async function sendCitizenConfirmation(payload: CitizenConfirmationPayloa
     ? "Vă mulțumim pentru susținerea campaniei de reabilitare a subsolurilor din municipiul Ploiești! Redirecționarea a 3,5% din impozitul pe venit reprezintă un sprijin vital ce va fi inclus în borderoul oficial depus la ANAF Prahova."
     : "Vă mulțumim pentru încredere! Solicitarea asociației dumneavoastră a fost înregistrată în baza de date. Echipa tehnică a Asociației Viziune Urbană Ploiești împreună cu inginerii partenerului autorizat Instal Serv Becheanu vor analiza detaliile și vă vor contacta telefonic pentru programarea inspecției tehnice gratuite a subsolului.";
 
-  const safeRecipientName = escapeHtml(payload.recipientName);
   const safeRegistrationNumber = escapeHtml(payload.registrationNumber);
 
   const emailHtml = `
@@ -289,7 +318,7 @@ export async function sendCitizenConfirmation(payload: CitizenConfirmationPayloa
 
           <div style="padding: 24px;">
             <p style="color: #334155; font-size: 14px; margin-top: 0; line-height: 1.6;">
-              Stimate/Stimată <strong>${safeRecipientName}</strong>,
+              Bună ziua,
             </p>
             <p style="color: #475569; font-size: 14px; line-height: 1.6;">
               ${escapeHtml(explanation)}
