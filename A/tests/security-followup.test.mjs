@@ -704,3 +704,27 @@ test("[FIX-07] PNG signature IHDR: unsigned dims, non-zero, exact length 13, typ
     assert.equal(isValidPngSignatureDataUrl(pngDataUrl({ truncateTo: cut })), false, `truncated at ${cut} bytes`);
   }
 });
+
+// ---------------------------------------------------------------------------
+// SEC-007: ADMIN_SECRET scurt refuzat în dev fără ALLOW_INSECURE_DEV_SECRETS=1
+// ---------------------------------------------------------------------------
+test("[FIX-08] Short ADMIN_SECRET (<32) is rejected in dev unless ALLOW_INSECURE_DEV_SECRETS=1; documented in .env.example", async () => {
+  const auth = await import("../src/lib/auth.ts");
+  const base = { NODE_ENV: "development", ADMIN_SECRET: "too-short-secret", ADMIN_PASSWORD: LONG_OK, ADMIN_PASSWORD_SCRYPT_HASH: undefined };
+
+  withEnv({ ...base, ALLOW_INSECURE_DEV_SECRETS: undefined }, () => {
+    assert.throws(() => auth.createSessionToken(), /ADMIN_SECRET are sub 32/);
+  });
+  withEnv({ ...base, ALLOW_INSECURE_DEV_SECRETS: "1" }, () => {
+    const token = auth.createSessionToken();
+    assert.equal(auth.verifySessionToken(token), true, "Explicit opt-in allows local debugging");
+  });
+  withEnv({ ...base, ADMIN_SECRET: STUB_ADMIN_SECRET, ALLOW_INSECURE_DEV_SECRETS: undefined }, () => {
+    assert.equal(auth.verifySessionToken(auth.createSessionToken()), true, "32+ char secret works without opt-in");
+  });
+
+  const example = fs.readFileSync(path.join(projectRoot, ".env.example"), "utf8");
+  for (const name of ["ALLOW_INSECURE_DEV_SECRETS", "ADMIN_SECRET", "ADMIN_PASSWORD_SCRYPT_HASH", "PII_ENCRYPTION_KEY", "KV_REST_API_URL"]) {
+    assert.match(example, new RegExp(`^${name}=$`, "m"), `${name} documented without a value`);
+  }
+});

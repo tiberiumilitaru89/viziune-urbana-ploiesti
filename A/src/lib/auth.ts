@@ -48,7 +48,14 @@ function getSecretKey(): string {
     );
   }
 
+  // SEC-007: un ADMIN_SECRET scurt (< 32) este refuzat și în dev/test, cu excepția opt-in-ului
+  // explicit ALLOW_INSECURE_DEV_SECRETS=1 (doar depanare locală; ignorat în producție, vezi mai sus).
   if (adminSecret && adminSecret.length > 0) {
+    if (process.env.ALLOW_INSECURE_DEV_SECRETS !== "1") {
+      throw new Error(
+        "EROARE DE SECURITATE: ADMIN_SECRET are sub 32 caractere. Folosiți un secret de minim 32 caractere sau setați ALLOW_INSECURE_DEV_SECRETS=1 doar pentru depanare locală."
+      );
+    }
     return crypto
       .createHmac("sha256", "vup-admin-session-signing-v1")
       .update(adminSecret)
