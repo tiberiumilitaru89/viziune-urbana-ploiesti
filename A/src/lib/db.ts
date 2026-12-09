@@ -606,7 +606,8 @@ export type RawFormular230Row = {
   readonly address: string;
   readonly city: string;
   readonly county: string;
-  readonly signature_data_url: string;
+  /** Nu mai este selectată la listare (SEC-004); semnătura se obține doar prin endpoint-ul auditat. */
+  readonly signature_data_url?: string;
   readonly distribute_for_2_years: boolean;
   readonly consent_borderou: boolean;
   readonly status: Formular230Entry["status"];
@@ -783,18 +784,24 @@ export function mapAndDecryptFormular230Rows(
     address: f.address,
     city: f.city,
     county: f.county,
-    signatureDataUrl: safeDecryptField(f.signature_data_url, f.id, "signatureDataUrl"),
+    // SEC-004: semnăturile NU se decriptează la listare (nici nu sunt selectate); acces punctual,
+    // auditat, prin fetchFormular230PiiRecords (POST /api/admin/formular-230/pii).
+    signatureDataUrl: "",
     distributeFor2Years: f.distribute_for_2_years,
     consentBorderou: f.consent_borderou,
     status: f.status,
   }));
 }
 
+/** Coloane pentru listare — exclude explicit `signature_data_url` (SEC-004). */
+export const FORMULAR_230_LIST_COLUMNS =
+  "id,created_at,last_name,first_name,initiala_tata,cnp,email,phone,address,city,county,distribute_for_2_years,consent_borderou,status";
+
 export async function fetchFormulare230(includeArchived = false): Promise<Formular230Entry[]> {
   try {
     let query = supabaseAdmin
       .from("formulare_230")
-      .select("*")
+      .select(FORMULAR_230_LIST_COLUMNS)
       .order("created_at", { ascending: false });
 
     if (!includeArchived) {

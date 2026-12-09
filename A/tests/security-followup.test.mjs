@@ -500,3 +500,51 @@ test("[FIX-02b] Admin UI: borderou CSV and printed form use the audited endpoint
   assert.equal(page.includes("escapeCsv(item.cnp)"), false, "CSV must not use masked list CNP");
   assert.ok(page.includes("openF230Preview(item)"), "Preview must fetch full PII on demand");
 });
+
+test("[FIX-03] Admin list never selects or decrypts signatures (on-demand only via audited path)", async () => {
+  const db = await import("../src/lib/db.ts");
+  assert.equal(db.FORMULAR_230_LIST_COLUMNS.includes("signature_data_url"), false);
+
+  await withEnvAsync(ADMIN_TEST_ENV, async () => {
+    const encSig = encryptPII("data:image/png;base64,iVBORw0KGgo=");
+    await withFetch(
+      (url) => {
+        const u = new URL(url);
+        assert.equal((u.searchParams.get("select") || "").includes("signature_data_url"), false);
+        return jsonRes([
+          {
+            id: "f230-list",
+            created_at: "2026-11-20T10:00:00Z",
+            last_name: "Pop",
+            first_name: "Ana",
+            initiala_tata: null,
+            cnp: encryptPII(VALID_CNP),
+            email: "a@example.ro",
+            phone: "0722000000",
+            address: "Str. X 1",
+            city: "Ploiești",
+            county: "Prahova",
+            signature_data_url: encSig, // chiar dacă ar sosi, nu se decriptează
+            distribute_for_2_years: true,
+            consent_borderou: true,
+            status: "inregistrat",
+          },
+        ]);
+      },
+      async (calls) => {
+        const cap = captureConsole();
+        let list;
+        try {
+          list = await db.fetchFormulare230();
+        } finally {
+          cap.restore();
+        }
+        assert.equal(calls.length, 1);
+        assert.equal(list.length, 1);
+        assert.equal(list[0].signatureDataUrl, "");
+        assert.equal(list[0].cnp, "**********016");
+        assert.equal(cap.lines.some((l) => l.includes("formular_230_pii_access")), false, "Listing is not a PII access");
+      }
+    );
+  });
+});

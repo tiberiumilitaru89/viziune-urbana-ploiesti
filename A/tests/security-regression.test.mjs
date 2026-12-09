@@ -647,7 +647,8 @@ test("[SEC-AUDIT-01] encryptPII always encrypts enc:v1: inputs, PNG signature va
   assert.equal(decryptedRows[0].signatureDataUrl, "");
   // CNP-ul valid este mascat în listă — pentru valoarea completă se folosește decryptFormular230Field
   assert.equal(decryptedRows[1].cnp, "**********016");
-  assert.equal(decryptedRows[1].signatureDataUrl, validPng);
+  // SEC-004: semnăturile nu se mai decriptează la listare (acces doar prin endpoint-ul auditat)
+  assert.equal(decryptedRows[1].signatureDataUrl, "");
 });
 
 test("[SEC-AUDIT-02] extractTrustedClientIp requires opt-in for cf-connecting-ip and public association listing filters unmoderated statuses", () => {
