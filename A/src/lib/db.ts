@@ -643,17 +643,129 @@ function safeDecryptField(
   }
 }
 
+export type Formular230PiiField = "cnp" | "signatureDataUrl";
+
+export type PiiAccessContext = {
+  readonly purpose: "anaf_borderou_export" | "formular_230_print";
+  /** Identificator pseudonim al sesiunii admin (hash), niciodată token-ul sau parola. */
+  readonly actor: string;
+  readonly correlationId: string;
+};
+
 /**
- * Decriptează un singur câmp PII cu log de acces pentru audit trail.
- * NU se folosește pentru listare — doar pentru acces punctual (ex. detalii înregistrare).
+ * Decriptează un singur câmp PII cu log de acces pentru audit trail (fără valoarea PII în log).
+ * NU se folosește pentru listare — doar pentru acces punctual prin endpoint-ul admin auditat.
  */
 export function decryptFormular230Field(
   rowId: string,
-  field: "cnp" | "signatureDataUrl",
-  encryptedValue: string
+  field: Formular230PiiField,
+  encryptedValue: string,
+  context?: PiiAccessContext
 ): string {
-  logStructured("info", "formular_230_pii_access", { rowId, field });
+  logStructured("info", "formular_230_pii_access", {
+    rowId,
+    field,
+    purpose: context?.purpose,
+    actor: context?.actor,
+    correlationId: context?.correlationId,
+  });
   return safeDecryptField(encryptedValue, rowId, field);
+}
+
+export type Formular230PiiRecord = {
+  readonly id: string;
+  readonly cnp?: string;
+  readonly signatureDataUrl?: string;
+};
+
+type RawFormular230PiiRow = {
+  readonly id: string;
+  readonly cnp?: string | null;
+  readonly signature_data_url?: string | null;
+};
+
+/**
+ * Persistă best-effort jurnalul de acces PII (tabel `pii_access_log`, vezi migrația
+ * supabase/migrations/20261210120000_pii_access_log.sql). Fără valori PII — doar id, câmp, scop, actor.
+ * Logul structurat `formular_230_pii_access` este emis oricum, per înregistrare.
+ */
+async function persistPiiAccessLog(
+  entries: ReadonlyArray<{ rowId: string; field: Formular230PiiField }>,
+  context: PiiAccessContext
+): Promise<void> {
+  if (entries.length === 0) return;
+  try {
+    const { error } = await supabaseAdmin.from("pii_access_log").insert(
+      entries.map((e) => ({
+        record_id: e.rowId,
+        field: e.field,
+        purpose: context.purpose,
+        actor: context.actor,
+        correlation_id: context.correlationId,
+      }))
+    );
+    if (error) {
+      logStructured("error", "pii_access_log_persist_failed", { correlationId: context.correlationId });
+    }
+  } catch {
+    logStructured("error", "pii_access_log_persist_failed", { correlationId: context.correlationId });
+  }
+}
+
+export const MAX_PII_EXPORT_RECORDS = 5_000;
+
+/**
+ * Returnează PII complet (CNP și/sau semnătură) DOAR pentru id-urile cerute, cu audit per înregistrare.
+ * Selectează strict coloanele necesare; nu decriptează nimic în afara câmpurilor cerute.
+ */
+export async function fetchFormular230PiiRecords(
+  ids: readonly string[],
+  fields: readonly Formular230PiiField[],
+  context: PiiAccessContext
+): Promise<Formular230PiiRecord[] | null> {
+  const uniqueIds = [...new Set(ids)].slice(0, MAX_PII_EXPORT_RECORDS);
+  if (uniqueIds.length === 0 || fields.length === 0) return [];
+
+  const columns = ["id"];
+  if (fields.includes("cnp")) columns.push("cnp");
+  if (fields.includes("signatureDataUrl")) columns.push("signature_data_url");
+
+  try {
+    const { data, error } = await supabaseAdmin
+      .from("formulare_230")
+      .select(columns.join(","))
+      .in("id", uniqueIds);
+    if (error || !data) {
+      logStructured("error", "formular_230_pii_fetch_failed", { correlationId: context.correlationId });
+      return null;
+    }
+
+    const rows = data as unknown as RawFormular230PiiRow[];
+    const audit: Array<{ rowId: string; field: Formular230PiiField }> = [];
+    const records = rows.map((row) => {
+      const record: { id: string; cnp?: string; signatureDataUrl?: string } = { id: row.id };
+      if (fields.includes("cnp") && typeof row.cnp === "string") {
+        record.cnp = decryptFormular230Field(row.id, "cnp", row.cnp, context);
+        audit.push({ rowId: row.id, field: "cnp" });
+      }
+      if (fields.includes("signatureDataUrl") && typeof row.signature_data_url === "string") {
+        record.signatureDataUrl = decryptFormular230Field(
+          row.id,
+          "signatureDataUrl",
+          row.signature_data_url,
+          context
+        );
+        audit.push({ rowId: row.id, field: "signatureDataUrl" });
+      }
+      return record;
+    });
+
+    await persistPiiAccessLog(audit, context);
+    return records;
+  } catch {
+    logStructured("error", "formular_230_pii_fetch_exception", { correlationId: context.correlationId });
+    return null;
+  }
 }
 
 export function mapAndDecryptFormular230Rows(

@@ -235,6 +235,16 @@ export async function isSessionTokenRevokedAsync(token: string | null | undefine
 }
 
 /**
+ * Identificator pseudonim, stabil pe durata sesiunii, pentru jurnalele de audit
+ * (prefix din SHA-256 al nonce-ului; nu permite reconstruirea token-ului).
+ */
+export function getSessionAuditActor(req: Request): string | null {
+  const session = parseVerifiedSessionPayload(extractSessionTokenFromRequest(req));
+  if (!session) return null;
+  return `admin-session:${hashNonce(session.nonce).slice(0, 16)}`;
+}
+
+/**
  * Extrage token-ul de sesiune exclusiv din cookie-ul securizat HTTP-only
  */
 export function extractSessionTokenFromRequest(req: Request): string | null {

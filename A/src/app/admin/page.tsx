@@ -90,6 +90,8 @@ export default function AdminPage() {
   const [f230Search, setF230Search] = useState("");
   const [f230StatusFilter, setF230StatusFilter] = useState<string>("all");
   const [selectedFormForPreview, setSelectedFormForPreview] = useState<Formular230Entry | null>(null);
+  const [loadingPreviewId, setLoadingPreviewId] = useState<string | null>(null);
+  const [isExportingBorderou, setIsExportingBorderou] = useState(false);
   const [isSavingOngConfig, setIsSavingOngConfig] = useState(false);
   const [isLoadingF230, setIsLoadingF230] = useState(false);
 
@@ -518,11 +520,73 @@ export default function AdminPage() {
     URL.revokeObjectURL(url);
   };
 
-  // 1. Export Borderou Centralizator Formular 230 ANAF
-  const handleExportAnafBorderou = () => {
+  // Acces PII complet (CNP / semnătură) exclusiv prin endpoint-ul admin auditat; lista rămâne mascată.
+  type F230PiiRecord = { id: string; cnp?: string; signatureDataUrl?: string };
+  const fetchF230Pii = async (
+    body: { mode: "record"; id: string } | { mode: "export"; ids: string[] }
+  ): Promise<F230PiiRecord[] | null> => {
+    try {
+      const res = await fetch("/api/admin/formular-230/pii", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify(body),
+      });
+      if (res.status === 401) {
+        setIsAuthenticated(false);
+        return null;
+      }
+      const data = await res.json();
+      if (!res.ok || !data.success || !Array.isArray(data.records)) {
+        alert(data?.detail || data?.error || "Accesul la datele complete a eșuat.");
+        return null;
+      }
+      return data.records as F230PiiRecord[];
+    } catch {
+      alert("Eroare de conexiune la server.");
+      return null;
+    }
+  };
+
+  const openF230Preview = async (item: Formular230Entry) => {
+    setLoadingPreviewId(item.id);
+    try {
+      const records = await fetchF230Pii({ mode: "record", id: item.id });
+      const full = records?.find((r) => r.id === item.id);
+      if (!full?.cnp) return;
+      setSelectedFormForPreview({
+        ...item,
+        cnp: full.cnp,
+        signatureDataUrl: full.signatureDataUrl || "",
+      });
+    } finally {
+      setLoadingPreviewId(null);
+    }
+  };
+
+  // 1. Export Borderou Centralizator Formular 230 ANAF (CNP complet obținut prin endpoint auditat)
+  const handleExportAnafBorderou = async () => {
     if (f230List.length === 0) {
       alert("Nu există formulare 230 înregistrate pentru a genera borderoul.");
       return;
+    }
+    if (isExportingBorderou) return;
+
+    setIsExportingBorderou(true);
+    let cnpById: Map<string, string>;
+    try {
+      const records = await fetchF230Pii({ mode: "export", ids: f230List.map((f) => f.id) });
+      if (!records) return;
+      cnpById = new Map(records.filter((r) => typeof r.cnp === "string").map((r) => [r.id, r.cnp as string]));
+      const missing = f230List.filter((f) => !/^[1-8]\d{12}$/.test(cnpById.get(f.id) || ""));
+      if (missing.length > 0) {
+        alert(
+          `Borderoul NU a fost generat: ${missing.length} formular(e) nu au un CNP complet valid (verificați înregistrările marcate cu eroare).`
+        );
+        return;
+      }
+    } finally {
+      setIsExportingBorderou(false);
     }
 
     const headers = [
@@ -546,7 +610,7 @@ export default function AdminPage() {
       escapeCsv(item.lastName),
       escapeCsv(item.initialaTata || ""),
       escapeCsv(item.firstName),
-      escapeCsv(item.cnp),
+      escapeCsv(cnpById.get(item.id) || ""),
       escapeCsv(item.address),
       escapeCsv(item.city),
       escapeCsv(item.county),
@@ -3011,7 +3075,8 @@ export default function AdminPage() {
                   </div>
 
                   <button
-                    onClick={handleExportAnafBorderou}
+                    onClick={() => void handleExportAnafBorderou()}
+                    disabled={isExportingBorderou}
                     className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-serif font-bold text-white bg-emerald-700 hover:bg-emerald-800 shadow-md transition-all active:scale-[0.98]"
                     title="Descarcă borderoul în format CSV compatibil Excel pentru depunere la ANAF"
                   >
@@ -3106,7 +3171,8 @@ export default function AdminPage() {
                           <td className="py-3.5 px-4 text-center">
                             <div className="flex items-center justify-center gap-1.5">
                               <button
-                                onClick={() => setSelectedFormForPreview(item)}
+                                onClick={() => void openF230Preview(item)}
+                                disabled={loadingPreviewId === item.id}
                                 title="Previzualizează documentul oficial ANAF semnat"
                                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-950 font-serif font-bold text-xs border border-amber-600/30 transition-colors shadow-sm"
                               >

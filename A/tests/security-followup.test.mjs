@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -380,4 +381,122 @@ test("[FIX-04b] Admin login: failures-only per IP, reset on success, global fail
       assert.ok(Date.now() - started >= 500, "Progressive delay must apply above the global failure threshold");
     }
   );
+});
+
+// ---------------------------------------------------------------------------
+// HIGH-2 / SEC-004: endpoint admin auditat pentru CNP complet (borderou ANAF, Formular 230 tipărit)
+// ---------------------------------------------------------------------------
+const VALID_CNP = "1890101290016";
+const ADMIN_TEST_ENV = {
+  NODE_ENV: "test",
+  KV_REST_API_URL: undefined,
+  KV_REST_API_TOKEN: undefined,
+  UPSTASH_REDIS_REST_URL: undefined,
+  UPSTASH_REDIS_REST_TOKEN: undefined,
+  ADMIN_SECRET: STUB_ADMIN_SECRET,
+  ADMIN_PASSWORD: LONG_OK,
+  ADMIN_PASSWORD_SCRYPT_HASH: undefined,
+  PII_ENCRYPTION_KEY: STUB_PII_KEY,
+};
+
+function captureConsole() {
+  const lines = [];
+  const orig = { info: console.info, warn: console.warn, error: console.error, log: console.log };
+  for (const k of Object.keys(orig)) console[k] = (...args) => lines.push(args.map(String).join(" "));
+  return { lines, restore: () => Object.assign(console, orig) };
+}
+
+function piiReq(body, { cookie, origin = true } = {}) {
+  return new Request("https://www.viziuneurbanaploiesti.ro/api/admin/formular-230/pii", {
+    method: "POST",
+    headers: {
+      host: "www.viziuneurbanaploiesti.ro",
+      ...(origin ? { origin: "https://www.viziuneurbanaploiesti.ro", "sec-fetch-site": "same-origin" } : {}),
+      "content-type": "application/json",
+      "x-real-ip": "203.0.113.150",
+      ...(cookie ? { cookie } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+test("[FIX-02] PII endpoint: CSRF + auth + no-store + per-record audit without CNP; export returns CNP only; own rate limit", async () => {
+  const route = await import("../src/app/api/admin/formular-230/pii/route.ts");
+  const auth = await import("../src/lib/auth.ts");
+
+  await withEnvAsync(ADMIN_TEST_ENV, async () => {
+    const sigPng = "data:image/png;base64,iVBORw0KGgo=";
+    const encCnp = encryptPII(VALID_CNP);
+    const encSig = encryptPII(sigPng);
+    const cookie = `${auth.SESSION_COOKIE_NAME}=${auth.createSessionToken()}`;
+
+    const handler = (url, init) => {
+      const u = new URL(url);
+      if (u.pathname.endsWith("/rest/v1/formulare_230")) {
+        const select = u.searchParams.get("select") || "";
+        const row = { id: "f230-a", cnp: encCnp };
+        if (select.includes("signature_data_url")) row.signature_data_url = encSig;
+        return jsonRes([row]);
+      }
+      if (u.pathname.endsWith("/rest/v1/pii_access_log") && init?.method === "POST") {
+        return new Response(null, { status: 201 });
+      }
+      return jsonRes({ message: "unexpected" }, 500);
+    };
+
+    await withFetch(handler, async (calls) => {
+      assert.equal((await route.POST(piiReq({ mode: "record", id: "f230-a" }, { cookie, origin: false }))).status, 403);
+      assert.equal((await route.POST(piiReq({ mode: "record", id: "f230-a" }))).status, 401);
+      assert.equal(calls.length, 0, "No DB access before CSRF/auth checks pass");
+
+      const cap = captureConsole();
+      let res;
+      try {
+        res = await route.POST(piiReq({ mode: "record", id: "f230-a" }, { cookie }));
+      } finally {
+        cap.restore();
+      }
+      assert.equal(res.status, 200);
+      assert.match(res.headers.get("cache-control") || "", /private, no-store/);
+      const body = await res.json();
+      assert.equal(body.records[0].cnp, VALID_CNP, "Full CNP for the printed Formular 230");
+      assert.equal(body.records[0].signatureDataUrl, sigPng);
+
+      const accessLogs = cap.lines.filter((l) => l.includes("formular_230_pii_access"));
+      assert.equal(accessLogs.length, 2, "One audit line per record and field");
+      assert.ok(accessLogs.every((l) => l.includes("f230-a") && l.includes("formular_230_print")));
+      assert.equal(cap.lines.some((l) => l.includes(VALID_CNP)), false, "CNP must never appear in logs");
+
+      const auditInsert = calls.find((c) => c.url.includes("/rest/v1/pii_access_log"));
+      assert.ok(auditInsert, "Audit row persisted");
+      assert.equal(auditInsert.body.includes(VALID_CNP), false, "Audit table receives no CNP");
+      assert.equal(auditInsert.body.includes(sigPng), false);
+
+      calls.length = 0;
+      const exp = await route.POST(piiReq({ mode: "export", ids: ["f230-a"] }, { cookie }));
+      assert.equal(exp.status, 200);
+      const expBody = await exp.json();
+      assert.equal(expBody.records[0].cnp, VALID_CNP, "Borderou export gets the full CNP");
+      assert.equal("signatureDataUrl" in expBody.records[0], false, "Export never decrypts signatures");
+      const selectCall = calls.find((c) => c.url.includes("/rest/v1/formulare_230"));
+      assert.equal(new URL(selectCall.url).searchParams.get("select"), "id,cnp");
+
+      for (let i = 0; i < 4; i++) {
+        assert.equal((await route.POST(piiReq({ mode: "export", ids: ["f230-a"] }, { cookie }))).status, 200);
+      }
+      assert.equal(
+        (await route.POST(piiReq({ mode: "export", ids: ["f230-a"] }, { cookie }))).status,
+        429,
+        "Export has its own rate limit (5/hour)"
+      );
+    });
+  });
+});
+
+test("[FIX-02b] Admin UI: borderou CSV and printed form use the audited endpoint, not list data", () => {
+  const page = fs.readFileSync(path.join(projectRoot, "src", "app", "admin", "page.tsx"), "utf8");
+  assert.ok(page.includes('"/api/admin/formular-230/pii"'));
+  assert.ok(page.includes("escapeCsv(cnpById.get(item.id)"), "CSV must use full CNP from the endpoint");
+  assert.equal(page.includes("escapeCsv(item.cnp)"), false, "CSV must not use masked list CNP");
+  assert.ok(page.includes("openF230Preview(item)"), "Preview must fetch full PII on demand");
 });
