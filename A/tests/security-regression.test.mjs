@@ -421,6 +421,10 @@ test("[VUP-SEC-011] Supabase build-safety without secrets vs. production runtime
     if (!mod.supabaseAdmin) {
       throw new Error("Missing supabaseAdmin export");
     }
+    const envMod = await import(pathToFileURL(path.join(projectRoot, "src", "env.ts")).href);
+    if (process.env.NEXT_PHASE === "phase-production-build" && !envMod.getAdminEnvStatus().ok) {
+      throw new Error("Build phase must not require admin secrets");
+    }
     console.log("SUPABASE_INIT_OK");
   `;
 
@@ -438,8 +442,7 @@ test("[VUP-SEC-011] Supabase build-safety without secrets vs. production runtime
         ...minimalEnv,
         NODE_ENV: "production",
         NEXT_PHASE: "phase-production-build",
-        ADMIN_PASSWORD: "vup-build-placeholder-16chars",
-        ADMIN_PASSWORD_SCRYPT_HASH: "scrypt:deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+        // Zero secrete: build-ul (CI "zero-secret build check") nu are voie să ceară variabile admin.
       },
       encoding: "utf8",
     }

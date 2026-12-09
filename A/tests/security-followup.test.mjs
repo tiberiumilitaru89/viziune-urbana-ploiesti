@@ -728,3 +728,16 @@ test("[FIX-08] Short ADMIN_SECRET (<32) is rejected in dev unless ALLOW_INSECURE
     assert.match(example, new RegExp(`^${name}=$`, "m"), `${name} documented without a value`);
   }
 });
+
+test("[FIX-10] Zero-secret build check: build-phase test env carries no admin secrets", () => {
+  const src = fs.readFileSync(path.join(projectRoot, "tests", "security-regression.test.mjs"), "utf8");
+  const start = src.indexOf("[VUP-SEC-011]");
+  const buildBlock = src.slice(start, src.indexOf("missingKeyResult", start));
+  assert.ok(buildBlock.includes('NEXT_PHASE: "phase-production-build"'));
+  for (const name of ["ADMIN_PASSWORD", "ADMIN_PASSWORD_SCRYPT_HASH", "ADMIN_SECRET", "PII_ENCRYPTION_KEY", "SUPABASE_SERVICE_ROLE_KEY"]) {
+    assert.equal(new RegExp(`\\b${name}:`).test(buildBlock), false, `build-phase harness must not set ${name}`);
+  }
+  const ci = fs.readFileSync(path.join(projectRoot, "..", ".github", "workflows", "ci.yml"), "utf8");
+  assert.ok(ci.includes("npm run build"), "CI keeps the zero-secret production build step");
+  assert.equal(/ADMIN_PASSWORD|ADMIN_SECRET|PII_ENCRYPTION_KEY|secrets\./.test(ci), false, "CI build must run without secrets");
+});
