@@ -592,6 +592,8 @@ export async function saveOngConfig(config: OngConfig): Promise<boolean> {
 // 6. FORMULARE 230
 // ==========================================
 
+export const CNP_DECRYPTION_ERROR_MARKER = "[EROARE DECRIPTARE]";
+
 export type RawFormular230Row = {
   readonly id: string;
   readonly created_at: string;
@@ -610,10 +612,22 @@ export type RawFormular230Row = {
   readonly status: Formular230Entry["status"];
 };
 
-function maskCnp(cnp: string): string {
-  // Mascare doar pentru CNP-uri reale (13 cifre pornind cu 1-8)
-  if (!cnp || !/^[1-8]\d{12}$/.test(cnp)) return cnp || "—";
-  return `${cnp.substring(0, 3)}******${cnp.substring(9)}`;
+export const CNP_FULLY_MASKED = "*************";
+
+/**
+ * Mascare CNP pentru listări (registru admin, căutare):
+ * - CNP valid (13 cifre, prima 1-8): se păstrează DOAR ultimele 3 cifre (2 cifre de ordine + cifra
+ *   de control). Nu se expun sexul/secolul (S), data nașterii (AALLZZ) sau județul (JJ) — acestea
+ *   identifică persoana mult mai precis decât sufixul.
+ * - Orice altă valoare (format neașteptat, date legacy corupte) este mascată COMPLET; nu se afișează
+ *   niciodată în clar o valoare care nu a putut fi validată.
+ * - Marker-ul de eroare de decriptare (generat intern, fără PII) este păstrat pentru diagnostic.
+ * Valoarea completă se obține doar prin endpoint-ul admin auditat (decryptFormular230Field).
+ */
+export function maskCnp(cnp: string): string {
+  if (cnp === CNP_DECRYPTION_ERROR_MARKER) return cnp;
+  if (typeof cnp !== "string" || !/^[1-8]\d{12}$/.test(cnp)) return CNP_FULLY_MASKED;
+  return `${"*".repeat(10)}${cnp.substring(10)}`;
 }
 
 function safeDecryptField(
@@ -625,7 +639,7 @@ function safeDecryptField(
     return decryptPII(value);
   } catch {
     logStructured("error", "formular_230_row_decryption_failed", { rowId, field });
-    return field === "cnp" ? "[EROARE DECRIPTARE]" : "";
+    return field === "cnp" ? CNP_DECRYPTION_ERROR_MARKER : "";
   }
 }
 

@@ -7,6 +7,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { getAdminEnvStatus, parseScryptHash } from "../src/env.ts";
+import { CNP_FULLY_MASKED, maskCnp, mapAndDecryptFormular230Rows } from "../src/lib/db.ts";
+import { encryptPII } from "../src/lib/pii-crypto.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const projectRoot = path.resolve(path.dirname(__filename), "..");
@@ -162,4 +164,36 @@ test("[FIX-01e] parseScryptHash accepts exactly the verifier format", () => {
     { NODE_ENV: "production", NEXT_PHASE: "phase-production-build", ADMIN_SECRET: undefined, ADMIN_PASSWORD: undefined, ADMIN_PASSWORD_SCRYPT_HASH: undefined },
     () => assert.equal(getAdminEnvStatus().ok, true, "Build phase must not require admin secrets")
   );
+});
+
+test("[FIX-09] CNP mask keeps only the last 3 digits; non-matching values are fully masked", () => {
+  assert.equal(maskCnp("1890101290016"), "**********016");
+  assert.equal(maskCnp("1890101290016").includes("189"), false, "Sex/century/birth date must not leak");
+  for (const weird of ["", "123", "0890101290016", "9890101290016", "1890101290016 ", "18901012900161", "abc1890101290016", "189-010-129-0016"]) {
+    assert.equal(maskCnp(weird), CNP_FULLY_MASKED, `Value must be fully masked: ${JSON.stringify(weird)}`);
+  }
+  assert.equal(maskCnp(undefined), CNP_FULLY_MASKED);
+
+  withEnv({ PII_ENCRYPTION_KEY: STUB_PII_KEY }, () => {
+    const legacyPlain = "LEGACY-0722123456";
+    const rows = mapAndDecryptFormular230Rows([
+      {
+        id: "f230-legacy",
+        created_at: "2026-11-20T10:00:00Z",
+        last_name: "Pop",
+        first_name: "Ana",
+        cnp: legacyPlain,
+        email: "a@example.ro",
+        phone: "0722000000",
+        address: "Str. X 1",
+        city: "Ploiești",
+        county: "Prahova",
+        signature_data_url: encryptPII("data:image/png;base64,AAAA"),
+        distribute_for_2_years: true,
+        consent_borderou: true,
+        status: "inregistrat",
+      },
+    ]);
+    assert.equal(rows[0].cnp, CNP_FULLY_MASKED, "Legacy/unexpected plaintext must never be listed in clear");
+  });
 });

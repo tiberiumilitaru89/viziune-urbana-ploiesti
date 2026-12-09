@@ -646,7 +646,7 @@ test("[SEC-AUDIT-01] encryptPII always encrypts enc:v1: inputs, PNG signature va
   assert.equal(decryptedRows[0].cnp, "[EROARE DECRIPTARE]");
   assert.equal(decryptedRows[0].signatureDataUrl, "");
   // CNP-ul valid este mascat în listă — pentru valoarea completă se folosește decryptFormular230Field
-  assert.equal(decryptedRows[1].cnp, "189******0016");
+  assert.equal(decryptedRows[1].cnp, "**********016");
   assert.equal(decryptedRows[1].signatureDataUrl, validPng);
 });
 

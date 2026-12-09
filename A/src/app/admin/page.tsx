@@ -497,11 +497,6 @@ export default function AdminPage() {
     }
   };
 
-  const maskCnp = (cnp: string) => {
-    if (!cnp || cnp.length < 13) return cnp || "—";
-    return `${cnp.substring(0, 3)}******${cnp.substring(9)}`;
-  };
-
   // ==========================================
   // SHARED CSV EXPORT ENGINE (Excel UTF-8 BOM)
   // ==========================================
@@ -3068,7 +3063,8 @@ export default function AdminPage() {
                             {item.lastName} {item.firstName} {item.initialaTata ? `(${item.initialaTata})` : ""}
                           </td>
                           <td className="py-3.5 px-4 font-mono text-slate-700 whitespace-nowrap font-medium">
-                            {maskCnp(item.cnp)}
+                            {/* CNP deja mascat server-side (doar ultimele 3 cifre) */}
+                            {item.cnp}
                           </td>
                           <td className="py-3.5 px-4 text-slate-600 whitespace-nowrap">
                             <div>{item.phone}</div>
