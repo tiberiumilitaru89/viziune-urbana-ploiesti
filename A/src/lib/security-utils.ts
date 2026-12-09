@@ -178,6 +178,9 @@ export function verifySameOriginRequest(req: Request): { allowed: boolean; reaso
 /**
  * Strictly validates that handwritten signatures are bounded PNG base64 data URLs with genuine PNG/IHDR magic bytes.
  */
+const MAX_SIGNATURE_WIDTH = 2000;
+const MAX_SIGNATURE_HEIGHT = 1000;
+
 export function isValidPngSignatureDataUrl(value: string): boolean {
   if (
     typeof value !== "string" ||
@@ -211,19 +214,19 @@ export function isValidPngSignatureDataUrl(value: string): boolean {
     bytes[6] === 0x1a &&
     bytes[7] === 0x0a;
 
-  const hasIhdr =
-    bytes[12] === 0x49 &&
-    bytes[13] === 0x48 &&
-    bytes[14] === 0x44 &&
-    bytes[15] === 0x52;
+  if (!hasPngSig) return false;
 
-  if (!hasPngSig || !hasIhdr) return false;
+  // Primul chunk TREBUIE să fie IHDR cu lungimea exactă 13 (spec PNG §11.2.2).
+  // Citiri UNSIGNED: cu `<<` pe 32 biți, 0xFF.. devenea negativ și ocolea plafoanele.
+  const ihdrLength = bytes.readUInt32BE(8);
+  const ihdrType = bytes.toString("latin1", 12, 16);
+  if (ihdrLength !== 13 || ihdrType !== "IHDR") return false;
+  // 8 (semnătură) + 4 (lungime) + 4 (tip) + 13 (date) + 4 (CRC) = 33 octeți minim
+  if (bytes.length < 33) return false;
 
-  // Verificare dimensiuni IHDR: width (bytes 16-19), height (bytes 20-23)
-  if (bytes.length < 24) return false;
-  const width = (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19];
-  const height = (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23];
-  if (width === 0 || height === 0 || width > 2000 || height > 1000) {
+  const width = bytes.readUInt32BE(16);
+  const height = bytes.readUInt32BE(20);
+  if (!(width > 0 && height > 0) || width > MAX_SIGNATURE_WIDTH || height > MAX_SIGNATURE_HEIGHT) {
     return false;
   }
 

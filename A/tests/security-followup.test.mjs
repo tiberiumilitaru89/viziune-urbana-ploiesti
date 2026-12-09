@@ -653,3 +653,54 @@ test("[FIX-06c] Production with KV: global daily cap and KV errors block sending
     )
   );
 });
+
+// ---------------------------------------------------------------------------
+// SEC-006: validare IHDR strictă (unsigned, dimensiuni > 0, lungime 13, tip IHDR)
+// ---------------------------------------------------------------------------
+function pngDataUrl({ width = 120, height = 60, ihdrLen = 13, ihdrType = "IHDR", truncateTo } = {}) {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const data = Buffer.alloc(13);
+  data.writeUInt32BE(width >>> 0, 0);
+  data.writeUInt32BE(height >>> 0, 4);
+  data[8] = 8;
+  data[9] = 6;
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(ihdrLen >>> 0, 0);
+  const chunk = (type, payload) => {
+    const l = Buffer.alloc(4);
+    l.writeUInt32BE(payload.length, 0);
+    return Buffer.concat([l, Buffer.from(type, "latin1"), payload, Buffer.alloc(4)]);
+  };
+  let full = Buffer.concat([
+    sig,
+    len,
+    Buffer.from(ihdrType, "latin1"),
+    data,
+    Buffer.alloc(4),
+    chunk("IDAT", Buffer.alloc(80, 0xaa)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+  if (truncateTo !== undefined) full = full.subarray(0, truncateTo);
+  return `data:image/png;base64,${full.toString("base64")}`;
+}
+
+test("[FIX-07] PNG signature IHDR: unsigned dims, non-zero, exact length 13, type IHDR, no truncation", async () => {
+  const { isValidPngSignatureDataUrl } = await import("../src/lib/security-utils.ts");
+  assert.equal(isValidPngSignatureDataUrl(pngDataUrl()), true, "control: valid 120x60");
+  assert.equal(isValidPngSignatureDataUrl(pngDataUrl({ width: 2000, height: 1000 })), true, "max bounds inclusive");
+
+  assert.equal(isValidPngSignatureDataUrl(pngDataUrl({ width: 0xffffffff })), false, "0xFFFFFFFF width (was negative when signed)");
+  assert.equal(isValidPngSignatureDataUrl(pngDataUrl({ height: 0xffffffff })), false, "0xFFFFFFFF height");
+  assert.equal(isValidPngSignatureDataUrl(pngDataUrl({ width: 0x80000000 })), false, "0x80000000 width");
+  assert.equal(isValidPngSignatureDataUrl(pngDataUrl({ width: 0 })), false, "zero width");
+  assert.equal(isValidPngSignatureDataUrl(pngDataUrl({ height: 0 })), false, "zero height");
+  assert.equal(isValidPngSignatureDataUrl(pngDataUrl({ width: 2001 })), false, "width over cap");
+  assert.equal(isValidPngSignatureDataUrl(pngDataUrl({ ihdrLen: 12 })), false, "IHDR length 12");
+  assert.equal(isValidPngSignatureDataUrl(pngDataUrl({ ihdrLen: 0xffffffff })), false, "IHDR length 0xFFFFFFFF");
+  assert.equal(isValidPngSignatureDataUrl(pngDataUrl({ ihdrType: "IHDX" })), false, "wrong chunk type");
+  assert.equal(isValidPngSignatureDataUrl(pngDataUrl({ ihdrType: "ihdr" })), false, "lowercase chunk type");
+  // Fișiere trunchiate (base64 corect): înainte de dimensiuni, în mijlocul IHDR, înainte de CRC.
+  for (const cut of [16, 20, 24, 29, 32]) {
+    assert.equal(isValidPngSignatureDataUrl(pngDataUrl({ truncateTo: cut })), false, `truncated at ${cut} bytes`);
+  }
+});
