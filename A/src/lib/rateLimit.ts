@@ -186,3 +186,21 @@ export async function resetRateLimitAsync(key: string): Promise<void> {
 export function getClientIp(req: Request): string {
   return extractTrustedClientIp(req);
 }
+
+/**
+ * Întârziere progresivă (în loc de lockout total) pentru atacuri distribuite pe login:
+ * sub prag => 0; peste prag => crește liniar cu fiecare eșec, plafonat.
+ */
+export const ADMIN_LOGIN_GLOBAL_FAILURE_THRESHOLD = 30;
+export const ADMIN_LOGIN_DELAY_STEP_MS = 100;
+export const ADMIN_LOGIN_MAX_DELAY_MS = 3_000;
+
+export function computeProgressiveDelayMs(
+  recentFailures: number,
+  threshold = ADMIN_LOGIN_GLOBAL_FAILURE_THRESHOLD,
+  stepMs = ADMIN_LOGIN_DELAY_STEP_MS,
+  maxMs = ADMIN_LOGIN_MAX_DELAY_MS
+): number {
+  if (!Number.isFinite(recentFailures) || recentFailures < threshold) return 0;
+  return Math.min(maxMs, (recentFailures - threshold + 1) * stepMs);
+}

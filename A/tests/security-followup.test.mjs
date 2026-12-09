@@ -317,3 +317,67 @@ test("[FIX-05c] readyz reports 503 degraded (not 429) when KV is down", async ()
     })
   );
 });
+
+// ---------------------------------------------------------------------------
+// MED-1: login limiter numără doar eșecurile, reset la succes, fără lockout global
+// ---------------------------------------------------------------------------
+function loginReq(ip, password) {
+  return new Request("https://www.viziuneurbanaploiesti.ro/api/admin/auth", {
+    method: "POST",
+    headers: {
+      host: "www.viziuneurbanaploiesti.ro",
+      origin: "https://www.viziuneurbanaploiesti.ro",
+      "sec-fetch-site": "same-origin",
+      "content-type": "application/json",
+      "x-real-ip": ip,
+    },
+    body: JSON.stringify({ action: "login", password }),
+  });
+}
+
+test("[FIX-04a] computeProgressiveDelayMs: zero below threshold, linear and capped above", async () => {
+  const { computeProgressiveDelayMs } = await import("../src/lib/rateLimit.ts");
+  assert.equal(computeProgressiveDelayMs(0), 0);
+  assert.equal(computeProgressiveDelayMs(29), 0);
+  assert.equal(computeProgressiveDelayMs(30), 100);
+  assert.equal(computeProgressiveDelayMs(35), 600);
+  assert.equal(computeProgressiveDelayMs(10_000), 3_000);
+});
+
+test("[FIX-04b] Admin login: failures-only per IP, reset on success, global failures delay but never lock out", async () => {
+  const auth = await import("../src/app/api/admin/auth/route.ts");
+  await withEnvAsync(
+    {
+      NODE_ENV: "test",
+      KV_REST_API_URL: undefined,
+      KV_REST_API_TOKEN: undefined,
+      UPSTASH_REDIS_REST_URL: undefined,
+      UPSTASH_REDIS_REST_TOKEN: undefined,
+      ADMIN_SECRET: STUB_ADMIN_SECRET,
+      ADMIN_PASSWORD: LONG_OK,
+      ADMIN_PASSWORD_SCRYPT_HASH: undefined,
+      TRUST_CLOUDFLARE_PROXY: undefined,
+    },
+    async () => {
+      const ip = "203.0.113.77";
+      for (let i = 0; i < 4; i++) {
+        assert.equal((await auth.POST(loginReq(ip, "wrong-password"))).status, 401);
+      }
+      assert.equal((await auth.POST(loginReq(ip, LONG_OK))).status, 200, "Success within budget");
+      // Contorul a fost resetat de succes: din nou 5 eșecuri permise, al 6-lea blocat.
+      for (let i = 0; i < 5; i++) {
+        assert.equal((await auth.POST(loginReq(ip, "wrong-password"))).status, 401, `failure ${i + 1} after reset`);
+      }
+      assert.equal((await auth.POST(loginReq(ip, LONG_OK))).status, 429, "6th attempt after 5 failures is blocked");
+
+      // Atac distribuit: 35 de eșecuri de pe IP-uri distincte nu blochează un login corect (doar îl întârzie).
+      for (let i = 0; i < 35; i++) {
+        await auth.POST(loginReq(`198.51.100.${i + 1}`, "wrong-password"));
+      }
+      const started = Date.now();
+      const ok = await auth.POST(loginReq("192.0.2.200", LONG_OK));
+      assert.equal(ok.status, 200, "Global failures must not lock out the legitimate admin");
+      assert.ok(Date.now() - started >= 500, "Progressive delay must apply above the global failure threshold");
+    }
+  );
+});

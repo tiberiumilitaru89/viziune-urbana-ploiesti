@@ -11,8 +11,16 @@ import {
   revokeSessionToken,
   verifyAdminPassword,
 } from "@/lib/auth";
-import { applyPrivateNoStoreHeaders } from "@/lib/logger";
-import { checkRateLimitAsync, getClientIp } from "@/lib/rateLimit";
+import { applyPrivateNoStoreHeaders, logStructured } from "@/lib/logger";
+import {
+  ADMIN_LOGIN_GLOBAL_FAILURE_THRESHOLD,
+  ADMIN_LOGIN_MAX_DELAY_MS,
+  checkRateLimitAsync,
+  computeProgressiveDelayMs,
+  getClientIp,
+  peekRateLimitCountAsync,
+  resetRateLimitAsync,
+} from "@/lib/rateLimit";
 import {
   InvalidJsonBodyError,
   PayloadTooLargeError,
@@ -21,6 +29,13 @@ import {
 import { verifySameOriginRequest } from "@/lib/security-utils";
 
 const MAX_AUTH_BODY_BYTES = 4_096;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const MAX_FAILURES_PER_IP_ACCOUNT = 5;
+// Aplicația are un singur cont administrativ; cheia include contul pentru a rămâne corectă dacă apar mai multe.
+const ADMIN_ACCOUNT_ID = "admin";
+const GLOBAL_FAILURE_KEY = "admin-login-fail:global";
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const authBodySchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("logout") }).strict(),
@@ -120,12 +135,21 @@ export async function POST(req: Request) {
       );
     }
 
-    // Protecție Rate-Limiting distribuită împotriva atacurilor Brute-Force
-    // Strat 1: per IP (5 încercări / 15 minute)
-    const rateLimitKey = `admin-login:${ip}`;
-    const limit = await checkRateLimitAsync(rateLimitKey, 5, 15 * 60 * 1000);
+    // Strat 1: per IP + cont — maxim 5 EȘECURI / 15 minute.
+    // Contorul este incrementat atomic înainte de verificare (fără fereastră Check-Then-Act pentru
+    // rafale paralele) și RESETAT la autentificare reușită, deci numără efectiv doar eșecurile.
+    const ipAccountKey = `admin-login:${ip}:${ADMIN_ACCOUNT_ID}`;
+    const limit = await checkRateLimitAsync(ipAccountKey, MAX_FAILURES_PER_IP_ACCOUNT, LOGIN_WINDOW_MS);
 
     if (!limit.allowed) {
+      if (limit.degraded) {
+        return applyPrivateNoStoreHeaders(
+          NextResponse.json(
+            { success: false, error: "Autentificarea este temporar indisponibilă. Încercați din nou peste câteva minute." },
+            { status: 503, headers: { "Retry-After": "60" } }
+          )
+        );
+      }
       const waitMinutes = Math.ceil(limit.resetInMs / 60000);
       return applyPrivateNoStoreHeaders(
         NextResponse.json(
@@ -138,21 +162,25 @@ export async function POST(req: Request) {
       );
     }
 
-    // Strat 2: plafon GLOBAL (maxim 30 încercări / 15 minute, indiferent de IP)
-    const globalLimit = await checkRateLimitAsync("admin-login:global", 30, 15 * 60 * 1000);
-    if (!globalLimit.allowed) {
-      return applyPrivateNoStoreHeaders(
-        NextResponse.json(
-          {
-            success: false,
-            error: "Autentificarea este temporar indisponibilă. Încercați din nou peste câteva minute.",
-          },
-          { status: 429 }
-        )
-      );
+    // Strat 2: GLOBAL — doar eșecurile sunt numărate; peste prag => alertă + întârziere progresivă,
+    // NU lockout total (un atacator distribuit nu mai poate bloca administratorul legitim).
+    const globalFailures = await peekRateLimitCountAsync(GLOBAL_FAILURE_KEY);
+    const delayMs = globalFailures.degraded
+      ? ADMIN_LOGIN_MAX_DELAY_MS
+      : computeProgressiveDelayMs(globalFailures.count);
+    if (delayMs > 0) {
+      logStructured("warn", "admin_login_global_failure_alert", {
+        recentFailures: globalFailures.count,
+        threshold: ADMIN_LOGIN_GLOBAL_FAILURE_THRESHOLD,
+        delayMs,
+        storeDegraded: globalFailures.degraded,
+      });
+      await sleep(delayMs);
     }
 
     if (!verifyAdminPassword(parsed.data.password)) {
+      await checkRateLimitAsync(GLOBAL_FAILURE_KEY, Number.MAX_SAFE_INTEGER, LOGIN_WINDOW_MS);
+      logStructured("warn", "admin_login_failed", { attemptsRemaining: limit.remaining });
       return applyPrivateNoStoreHeaders(
         NextResponse.json(
           {
@@ -164,6 +192,8 @@ export async function POST(req: Request) {
         )
       );
     }
+
+    await resetRateLimitAsync(ipAccountKey);
 
     // Generare sesiune semnată HMAC-SHA256
     const token = createSessionToken();
