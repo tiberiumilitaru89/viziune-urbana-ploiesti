@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse, after } from "next/server";
 import { z } from "zod";
-import { DonationEntry } from "@/lib/types";
+import type { DonationEntry } from "@/lib/types";
 import { saveDonationDb } from "@/lib/db";
 import { checkRateLimitAsync, getClientIp } from "@/lib/rateLimit";
 import {

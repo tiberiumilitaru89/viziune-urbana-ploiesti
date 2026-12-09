@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start -p 3005",
     "lint": "eslint . --max-warnings=0",
-    "test": "node --conditions=react-server --import ./tests/register-ts-paths.mjs --experimental-strip-types --test tests/security-regression.test.mjs",
+    "test": "node --conditions=react-server --import ./tests/register-ts-paths.mjs --experimental-strip-types --test tests/security-regression.test.mjs tests/security-followup.test.mjs",
     "gatekeeper": "tsc --noEmit --incremental false && npm run lint && npm test"
   },
   "dependencies": {

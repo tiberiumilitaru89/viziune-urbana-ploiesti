@@ -1,4 +1,18 @@
-import { z } from "zod";
+/**
+ * Validare de mediu (env) — LAZY și scoped pe domenii.
+ *
+ * Incident 2026-12-09: validarea admin rula la încărcarea modulului (importat transitiv de
+ * `lib/supabase.ts`), astfel încât un ADMIN_PASSWORD prea scurt a doborât TOATE rutele
+ * (inclusiv formularele publice și /api/readyz) cu 500 la boot.
+ *
+ * Design curent:
+ * - Importul acestui modul NU are efecte secundare (zero parse la load).
+ * - Secretele administrative (ADMIN_SECRET, ADMIN_PASSWORD / ADMIN_PASSWORD_SCRYPT_HASH) sunt
+ *   validate doar pe căile admin/auth prin `getAdminEnvStatus()` / `assertAdminEnv()`.
+ *   Fail-closed: dacă sunt invalide, autentificarea admin refuză (503) și sesiunile sunt respinse.
+ * - Secretele necesare rutelor publice sunt validate la locul de utilizare
+ *   (`lib/supabase.ts` pentru SUPABASE_*, `lib/pii-crypto.ts` pentru PII_ENCRYPTION_KEY).
+ */
 
 export function isBuildPhase(): boolean {
   return process.env.NEXT_PHASE === "phase-production-build";
@@ -8,84 +22,108 @@ function isProductionRuntime(): boolean {
   return process.env.NODE_ENV === "production" && !isBuildPhase();
 }
 
-const envSchema = z
-  .object({
-    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-    NEXT_PUBLIC_SITE_URL: z.string().url().default("http://localhost:3000"),
-    ADMIN_SECRET: z.string().min(32).optional(),
-    PII_ENCRYPTION_KEY: z.string().min(32).optional(),
-    ADMIN_PASSWORD: z.string().min(1).max(128).optional(),
-    ADMIN_PASSWORD_SCRYPT_HASH: z.string().min(32).optional(),
-    SUPABASE_SERVICE_ROLE_KEY: z.string().min(1).optional(),
-  })
-  .refine(
-    (data) => {
-      if (isProductionRuntime() && data.NODE_ENV === "production") {
-        return Boolean(data.ADMIN_SECRET && data.ADMIN_SECRET.trim().length >= 32);
-      }
-      return true;
-    },
-    {
-      message: "În producție este obligatorie configurarea unui ADMIN_SECRET criptografic (minim 32 caractere).",
-      path: ["ADMIN_SECRET"],
-    }
-  )
-  .refine(
-    (data) => {
-      if (isProductionRuntime() && data.NODE_ENV === "production") {
-        return Boolean(
-          data.PII_ENCRYPTION_KEY &&
-            data.PII_ENCRYPTION_KEY.trim().length >= 32 &&
-            data.PII_ENCRYPTION_KEY.trim() !== data.ADMIN_SECRET?.trim()
-        );
-      }
-      return true;
-    },
-    {
-      message:
-        "În producție este obligatorie o cheie dedicată PII_ENCRYPTION_KEY (minim 32 caractere, distinctă de ADMIN_SECRET).",
-      path: ["PII_ENCRYPTION_KEY"],
-    }
-  )
-  .refine(
-    (data) => {
-      if (isProductionRuntime() && data.NODE_ENV === "production") {
-        return Boolean(data.SUPABASE_SERVICE_ROLE_KEY && data.SUPABASE_SERVICE_ROLE_KEY.trim().length > 0);
-      }
-      return true;
-    },
-    {
-      message: "În producție este obligatorie variabila SUPABASE_SERVICE_ROLE_KEY.",
-      path: ["SUPABASE_SERVICE_ROLE_KEY"],
-    }
-  )
-  .refine(
-    (data) => {
-      if (isProductionRuntime() && data.NODE_ENV === "production") {
-        const hasPlainPassword = Boolean(data.ADMIN_PASSWORD && data.ADMIN_PASSWORD.trim().length > 0);
-        const hasScryptHash = Boolean(
-          data.ADMIN_PASSWORD_SCRYPT_HASH && data.ADMIN_PASSWORD_SCRYPT_HASH.trim().length >= 32
-        );
-        if (!hasPlainPassword && !hasScryptHash) return false;
-        // Dacă se folosește parolă plain-text (fără scrypt hash), impune minim 16 caractere
-        if (hasPlainPassword && !hasScryptHash && data.ADMIN_PASSWORD!.trim().length < 16) return false;
-        return true;
-      }
-      return true;
-    },
-    {
-      message:
-        "În producție, ADMIN_PASSWORD trebuie să aibă minim 16 caractere sau folosește ADMIN_PASSWORD_SCRYPT_HASH.",
-      path: ["ADMIN_PASSWORD"],
-    }
-  );
+export const MIN_ADMIN_SECRET_LENGTH = 32;
+export const MIN_PRODUCTION_ADMIN_PASSWORD_LENGTH = 16;
+export const MAX_ADMIN_PASSWORD_LENGTH = 128;
 
-export const env = envSchema.parse({
-  NODE_ENV: process.env.NODE_ENV,
-  NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL,
-  ADMIN_SECRET: process.env.ADMIN_SECRET,
-  PII_ENCRYPTION_KEY: process.env.PII_ENCRYPTION_KEY,
-  ADMIN_PASSWORD: process.env.ADMIN_PASSWORD,
-  ADMIN_PASSWORD_SCRYPT_HASH: process.env.ADMIN_PASSWORD_SCRYPT_HASH,
-  SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
-});
+/** Limite format scrypt — folosite și de verificatorul din `lib/auth.ts` (sursă unică). */
+export const SCRYPT_MIN_SALT_HEX = 32; // 16 octeți
+export const SCRYPT_MAX_SALT_HEX = 256; // 128 octeți
+export const SCRYPT_MIN_HASH_HEX = 64; // 32 octeți
+export const SCRYPT_MAX_HASH_HEX = 256; // 128 octeți (cap anti-DoS pe keylen)
+
+export type ParsedScryptHash = {
+  readonly salt: Buffer;
+  readonly hash: Buffer;
+};
+
+const HEX_REGEX = /^[0-9a-fA-F]+$/;
+
+/**
+ * Parsează formatul exact așteptat de verificatorul de login:
+ *   `scrypt:<saltHex>:<hashHex>`  (N=16384, r=8, p=1)
+ * salt: hex par, 32..256 caractere; hash: hex par, 64..256 caractere.
+ * Returnează null pentru orice abatere (fără excepții).
+ */
+export function parseScryptHash(encoded: string | null | undefined): ParsedScryptHash | null {
+  if (typeof encoded !== "string") return null;
+  const parts = encoded.trim().split(":");
+  if (parts.length !== 3 || parts[0] !== "scrypt") return null;
+  const [, saltHex, hashHex] = parts;
+  if (
+    !saltHex ||
+    !hashHex ||
+    !HEX_REGEX.test(saltHex) ||
+    !HEX_REGEX.test(hashHex) ||
+    saltHex.length % 2 !== 0 ||
+    hashHex.length % 2 !== 0 ||
+    saltHex.length < SCRYPT_MIN_SALT_HEX ||
+    saltHex.length > SCRYPT_MAX_SALT_HEX ||
+    hashHex.length < SCRYPT_MIN_HASH_HEX ||
+    hashHex.length > SCRYPT_MAX_HASH_HEX
+  ) {
+    return null;
+  }
+  return { salt: Buffer.from(saltHex, "hex"), hash: Buffer.from(hashHex, "hex") };
+}
+
+export type AdminEnvStatus =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly errors: readonly string[] };
+
+export class AdminEnvError extends Error {
+  readonly errors: readonly string[];
+
+  constructor(errors: readonly string[]) {
+    super(`Configurație administrativă invalidă: ${errors.join(" | ")}`);
+    this.name = "AdminEnvError";
+    this.errors = errors;
+  }
+}
+
+/**
+ * Validează (fără cache — env-ul se poate schimba între teste) configurația necesară
+ * DOAR căilor administrative. Mesajele conțin exclusiv NUMELE variabilelor, niciodată valori.
+ */
+export function getAdminEnvStatus(): AdminEnvStatus {
+  const errors: string[] = [];
+  const scryptRaw = process.env.ADMIN_PASSWORD_SCRYPT_HASH?.trim() || "";
+  const plain = process.env.ADMIN_PASSWORD?.trim() || "";
+  const adminSecret = process.env.ADMIN_SECRET?.trim() || "";
+
+  // Format scrypt validat strict în orice mediu: un hash malformat nu poate autentifica niciodată.
+  if (scryptRaw && !parseScryptHash(scryptRaw)) {
+    errors.push(
+      "ADMIN_PASSWORD_SCRYPT_HASH are format invalid (așteptat: scrypt:<salt hex 32-256>:<hash hex 64-256>, N=16384 r=8 p=1)."
+    );
+  }
+
+  if (plain.length > MAX_ADMIN_PASSWORD_LENGTH) {
+    errors.push(`ADMIN_PASSWORD depășește ${MAX_ADMIN_PASSWORD_LENGTH} caractere.`);
+  }
+
+  if (isProductionRuntime()) {
+    if (adminSecret.length < MIN_ADMIN_SECRET_LENGTH) {
+      errors.push(
+        `În producție este obligatoriu un ADMIN_SECRET criptografic (minim ${MIN_ADMIN_SECRET_LENGTH} caractere).`
+      );
+    }
+    if (!scryptRaw && !plain) {
+      errors.push("În producție este obligatoriu ADMIN_PASSWORD_SCRYPT_HASH sau ADMIN_PASSWORD.");
+    } else if (!scryptRaw && plain.length < MIN_PRODUCTION_ADMIN_PASSWORD_LENGTH) {
+      errors.push(
+        `În producție, ADMIN_PASSWORD trebuie să aibă minim ${MIN_PRODUCTION_ADMIN_PASSWORD_LENGTH} caractere sau folosiți ADMIN_PASSWORD_SCRYPT_HASH.`
+      );
+    }
+  }
+
+  return errors.length === 0 ? { ok: true } : { ok: false, errors };
+}
+
+/** Aruncă AdminEnvError dacă configurația admin este invalidă (fail-closed pentru căile admin). */
+export function assertAdminEnv(): void {
+  const status = getAdminEnvStatus();
+  if (!status.ok) {
+    throw new AdminEnvError(status.errors);
+  }
+}

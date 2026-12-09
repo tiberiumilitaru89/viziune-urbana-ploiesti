@@ -5,7 +5,7 @@ import {
   fetchMetrics, 
   fetchOngConfig 
 } from "./db";
-import { 
+import type { 
   PublicAssociationSummary, 
   PartnerItem, 
   ProjectItem, 

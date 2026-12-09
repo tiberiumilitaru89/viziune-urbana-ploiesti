@@ -6,6 +6,7 @@ import {
   SESSION_DURATION_SECONDS,
   createSessionToken,
   extractSessionTokenFromRequest,
+  isAdminAuthConfigured,
   isRequestAuthenticatedAsync,
   revokeSessionToken,
   verifyAdminPassword,
@@ -103,7 +104,23 @@ export async function POST(req: Request) {
       return applyPrivateNoStoreHeaders(response);
     }
 
-    // action === "login": Protecție Rate-Limiting distribuită împotriva atacurilor Brute-Force
+    // action === "login": fail-closed dacă secretele admin sunt invalide (validare lazy, doar pe
+    // căile admin — rutele publice rămân funcționale). Detaliile (doar nume de variabile) sunt în
+    // logul server `admin_env_invalid`; clientul primește un mesaj generic, fără detalii de config.
+    if (!isAdminAuthConfigured()) {
+      return applyPrivateNoStoreHeaders(
+        NextResponse.json(
+          {
+            success: false,
+            error:
+              "Autentificarea administrativă este temporar dezactivată: configurația de securitate a serverului este incompletă. Contactați administratorul tehnic.",
+          },
+          { status: 503, headers: { "Retry-After": "300" } }
+        )
+      );
+    }
+
+    // Protecție Rate-Limiting distribuită împotriva atacurilor Brute-Force
     // Strat 1: per IP (5 încercări / 15 minute)
     const rateLimitKey = `admin-login:${ip}`;
     const limit = await checkRateLimitAsync(rateLimitKey, 5, 15 * 60 * 1000);

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { isRequestAuthenticatedAsync } from "@/lib/auth";
-import { AuditRequest } from "@/lib/types";
+import type { AuditRequest } from "@/lib/types";
 import { invalidatePublicDataServerCache } from "@/lib/publicServerCache";
 import {
   InvalidJsonBodyError,

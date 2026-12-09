@@ -1,6 +1,7 @@
 import "server-only";
 import crypto from "crypto";
 import { logStructured } from "./logger";
+import { getAdminEnvStatus, parseScryptHash } from "../env";
 
 export const LEGACY_SESSION_COOKIE_NAME = "vup_admin_session";
 export const SESSION_COOKIE_NAME =
@@ -30,6 +31,20 @@ function getKvConfig(): { kvUrl: string; kvToken: string } | null {
   ).trim();
   if (!kvUrl || !kvToken) return null;
   return { kvUrl: kvUrl.replace(/\/$/, ""), kvToken };
+}
+
+/**
+ * Fail-closed pentru TOATE căile admin: dacă secretele admin sunt invalide (ex. ADMIN_PASSWORD
+ * sub 16 caractere în producție sau ADMIN_PASSWORD_SCRYPT_HASH malformat), nicio sesiune nu
+ * este emisă sau acceptată. Validarea este lazy, deci rutele publice nu sunt afectate.
+ */
+export function isAdminAuthConfigured(): boolean {
+  const status = getAdminEnvStatus();
+  if (!status.ok) {
+    logStructured("error", "admin_env_invalid", { issues: status.errors });
+    return false;
+  }
+  return true;
 }
 
 function getSecretKey(): string {
@@ -111,9 +126,10 @@ function parseVerifiedSessionPayload(token: string | null | undefined): SessionP
   if (parts.length !== 2) return null;
 
   const [payloadB64, providedSig] = parts;
-  const secret = getSecretKey();
+  if (!isAdminAuthConfigured()) return null;
 
   try {
+    const secret = getSecretKey();
     const expectedSig = crypto
       .createHmac("sha256", secret)
       .update(payloadB64)
@@ -151,6 +167,9 @@ function parseVerifiedSessionPayload(token: string | null | undefined): SessionP
  * Generează un token de sesiune semnat criptografic HMAC-SHA256
  */
 export function createSessionToken(): string {
+  if (!isAdminAuthConfigured()) {
+    throw new Error("Configurația administrativă este invalidă; emiterea sesiunilor este blocată.");
+  }
   const secret = getSecretKey();
   const payload: SessionPayload = {
     role: "admin",
@@ -282,25 +301,11 @@ export async function isRequestAuthenticatedAsync(req: Request): Promise<boolean
 }
 
 function verifyScryptPassword(cleanInput: string, encodedHash: string): boolean {
-  const parts = encodedHash.split(":");
-  if (parts.length !== 3 || parts[0] !== "scrypt") return false;
-  const [, saltHex, hashHex] = parts;
-  if (
-    !saltHex ||
-    !hashHex ||
-    !/^[0-9a-fA-F]+$/.test(saltHex) ||
-    !/^[0-9a-fA-F]+$/.test(hashHex) ||
-    saltHex.length < 32 ||
-    hashHex.length < 64 ||
-    saltHex.length % 2 !== 0 ||
-    hashHex.length % 2 !== 0
-  ) {
-    return false;
-  }
+  const parsed = parseScryptHash(encodedHash);
+  if (!parsed) return false;
 
-  const salt = Buffer.from(saltHex, "hex");
-  const expectedBuf = Buffer.from(hashHex, "hex");
-  const derived = crypto.scryptSync(cleanInput, salt, expectedBuf.length, {
+  const expectedBuf = parsed.hash;
+  const derived = crypto.scryptSync(cleanInput, parsed.salt, expectedBuf.length, {
     N: 16384,
     r: 8,
     p: 1,
@@ -320,6 +325,9 @@ export function verifyAdminPassword(input: string): boolean {
 
   const cleanInput = input.trim();
   if (!cleanInput) return false;
+
+  // Fail-closed: configurație admin invalidă => nicio parolă nu este acceptată.
+  if (!isAdminAuthConfigured()) return false;
 
   const scryptHash = process.env.ADMIN_PASSWORD_SCRYPT_HASH?.trim();
   if (scryptHash) {
