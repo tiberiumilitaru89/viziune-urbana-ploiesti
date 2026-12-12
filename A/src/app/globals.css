@@ -19,7 +19,7 @@
   width: 100vw;
   height: calc(100vh - var(--navbar-height, 88px));
   z-index: 0;
-  background-image: url('/ploiesti-hero-mobile.jpg');
+  background-image: url('/ploiesti-hero-mobile.webp');
   background-repeat: no-repeat;
   background-size: cover;
   background-position: center top;
@@ -27,7 +27,7 @@
 
 @media (min-width: 1024px) {
   .civic-site-bg {
-    background-image: url('/ploiesti-hero-background.jpg');
+    background-image: url('/ploiesti-hero-background.webp');
     background-size: cover;
     background-position: right top;
   }

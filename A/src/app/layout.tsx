@@ -141,6 +141,8 @@ export default async function RootLayout({
   return (
     <html lang="ro" className={`${playfairDisplay.variable} ${plusJakartaSans.variable} scroll-smooth`}>
       <head>
+        <link rel="preload" as="image" type="image/webp" href="/ploiesti-hero-mobile.webp" media="(max-width: 1023px)" fetchPriority="high" />
+        <link rel="preload" as="image" type="image/webp" href="/ploiesti-hero-background.webp" media="(min-width: 1024px)" fetchPriority="high" />
         <JsonLd nonce={nonce} />
       </head>
       <body className="min-h-screen bg-[#FAF7F2] text-slate-900 antialiased selection:bg-amber-500 selection:text-slate-950 relative overflow-x-hidden w-full font-sans">
