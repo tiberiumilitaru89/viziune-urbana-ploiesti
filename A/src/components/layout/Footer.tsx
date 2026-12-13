@@ -51,9 +51,9 @@ export function Footer() {
 
           {/* Navigație oficială */}
           <div>
-            <h4 className="font-serif text-xs font-bold text-amber-900 uppercase tracking-widest mb-4">
+            <h2 className="font-serif text-xs font-bold text-amber-900 uppercase tracking-widest mb-4">
               Structură & Rapoarte
-            </h4>
+            </h2>
             <ul className="space-y-2.5 text-xs">
               <li>
                 <Link href="/formular-230" className="text-amber-900 font-bold hover:text-amber-950 transition-colors flex items-center gap-1.5">
@@ -101,9 +101,9 @@ export function Footer() {
 
           {/* Parteneriate Academice & Tehnice */}
           <div>
-            <h4 className="font-serif text-xs font-bold text-amber-900 uppercase tracking-widest mb-4">
+            <h2 className="font-serif text-xs font-bold text-amber-900 uppercase tracking-widest mb-4">
               Parteneri Acreditați
-            </h4>
+            </h2>
             <div className="space-y-3">
               <div className="p-3 rounded-xl bg-white border border-amber-900/15 shadow-sm">
                 <div className="text-xs font-serif font-bold text-[#071330] flex items-center justify-between">
@@ -129,9 +129,9 @@ export function Footer() {
 
           {/* Legalitate & Date Financiare */}
           <div>
-            <h4 className="font-serif text-xs font-bold text-amber-900 uppercase tracking-widest mb-4">
+            <h2 className="font-serif text-xs font-bold text-amber-900 uppercase tracking-widest mb-4">
               Cadru Legal & Donații
-            </h4>
+            </h2>
             <div className="p-3.5 rounded-xl bg-white border border-amber-900/15 text-xs space-y-2 shadow-sm">
               <div className="text-[#071330] font-bold">Asociația Viziune Urbană Ploiești</div>
               <div className="text-[11px] text-slate-600">UniCredit Bank</div>
@@ -154,11 +154,11 @@ export function Footer() {
             </div>
 
             {/* Link-uri de Conformitate Legală & GDPR */}
-            <div className="pt-3 border-t border-amber-900/15 space-y-1.5 text-[11px]">
+            <div className="pt-3 border-t border-amber-900/15 space-y-1 text-[11px]">
               <div>
                 <Link
                   href="/confidentialitate"
-                  className="text-slate-700 hover:text-amber-950 font-medium transition-colors flex items-center gap-1.5"
+                  className="text-slate-700 hover:text-amber-950 font-medium transition-colors flex items-center gap-1.5 min-h-6 py-1"
                 >
                   <ShieldCheck className="w-3.5 h-3.5 text-amber-800 shrink-0" />
                   <span>Protecția Datelor (GDPR)</span>
@@ -167,7 +167,7 @@ export function Footer() {
               <div>
                 <Link
                   href="/termeni"
-                  className="text-slate-700 hover:text-amber-950 font-medium transition-colors flex items-center gap-1.5"
+                  className="text-slate-700 hover:text-amber-950 font-medium transition-colors flex items-center gap-1.5 min-h-6 py-1"
                 >
                   <Scale className="w-3.5 h-3.5 text-amber-800 shrink-0" />
                   <span>Termeni & Sponsorizare</span>
@@ -176,7 +176,7 @@ export function Footer() {
               <div>
                 <Link
                   href="/cookies"
-                  className="text-slate-700 hover:text-amber-950 font-medium transition-colors flex items-center gap-1.5"
+                  className="text-slate-700 hover:text-amber-950 font-medium transition-colors flex items-center gap-1.5 min-h-6 py-1"
                 >
                   <Cookie className="w-3.5 h-3.5 text-amber-800 shrink-0" />
                   <span>Module Cookie (Zero Tracking)</span>
@@ -348,15 +348,15 @@ export function Footer() {
               Fundația unui bloc sănătos începe de jos.
             </div>
             <div className="flex flex-wrap items-center justify-center md:justify-start gap-x-3 gap-y-1 text-[11px] pt-1">
-              <Link href="/confidentialitate" className="text-slate-600 hover:text-amber-950 underline underline-offset-2 transition-colors">
+              <Link href="/confidentialitate" className="inline-flex items-center min-h-6 py-1 text-slate-600 hover:text-amber-950 underline underline-offset-2 transition-colors">
                 Politică de Confidențialitate
               </Link>
-              <span className="text-amber-900/30">•</span>
-              <Link href="/termeni" className="text-slate-600 hover:text-amber-950 underline underline-offset-2 transition-colors">
+              <span className="text-amber-900/30" aria-hidden="true">•</span>
+              <Link href="/termeni" className="inline-flex items-center min-h-6 py-1 text-slate-600 hover:text-amber-950 underline underline-offset-2 transition-colors">
                 Termeni & Condiții
               </Link>
-              <span className="text-amber-900/30">•</span>
-              <Link href="/cookies" className="text-slate-600 hover:text-amber-950 underline underline-offset-2 transition-colors">
+              <span className="text-amber-900/30" aria-hidden="true">•</span>
+              <Link href="/cookies" className="inline-flex items-center min-h-6 py-1 text-slate-600 hover:text-amber-950 underline underline-offset-2 transition-colors">
                 Politica privind Cookie-urile
               </Link>
             </div>

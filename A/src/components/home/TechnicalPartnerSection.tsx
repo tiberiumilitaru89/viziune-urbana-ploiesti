@@ -145,7 +145,7 @@ export function TechnicalPartnerSection() {
                 )}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-[#128C7E] hover:bg-[#075E54] text-white font-serif font-bold text-sm shadow-md hover:shadow-lg transition-all active:scale-95"
+                className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-[#0F766E] hover:bg-[#075E54] text-white font-serif font-bold text-sm shadow-md hover:shadow-lg transition-all active:scale-95"
               >
                 {/* WhatsApp SVG Icon */}
                 <svg className="w-4 h-4 fill-current shrink-0" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
