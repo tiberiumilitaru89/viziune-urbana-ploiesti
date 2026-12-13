@@ -341,8 +341,8 @@ export function Footer() {
         {/* Bottom banner & T.M. Solutions Signature */}
         <div className="pt-8 border-t border-amber-900/15 flex flex-col md:flex-row items-center justify-between gap-6 text-xs text-slate-600">
           <div className="space-y-2 text-center md:text-left">
-            <div>
-              &copy; {currentYear} Asociația Viziune Urbană Ploiești. Înregistrată în Registrul Asociațiilor și Fundațiilor.
+            <div className="font-medium text-slate-700">
+              Asociația Viziune Urbană Ploiești • Înregistrată în Registrul Asociațiilor și Fundațiilor.
             </div>
             <div className="font-serif italic text-amber-900">
               Fundația unui bloc sănătos începe de jos.
@@ -362,29 +362,34 @@ export function Footer() {
             </div>
           </div>
 
-          {/* Signature: Designed & Developed by T.M. Solutions */}
-          <div className="flex flex-col items-center md:items-end text-center md:text-right bg-white/80 backdrop-blur-sm p-3.5 rounded-2xl border border-amber-900/15 shadow-sm hover:border-amber-700/40 transition-all">
-            <span className="text-[11px] font-semibold text-[#071330] tracking-tight mb-2">
-              Designed & Developed by T.M. Solutions
-            </span>
+          {/* Semnătura dezvoltatorului (standard): bandă orizontală cu QR + Copyright */}
+          <div className="w-fit max-w-full">
             <a
               href="https://www.tiberiumilitaru.ro"
               target="_blank"
               rel="noopener noreferrer"
-              className="group flex flex-col items-center md:items-end gap-1.5"
-              title="Portofoliu Tiberiu Militaru - T.M. Solutions"
+              title="Portofoliu Tiberiu Militaru · T.M. Web & Software Solutions"
+              className="group flex items-center gap-3.5 py-2 pr-4 pl-2 rounded-2xl border border-amber-900/20 bg-white/90 hover:border-amber-700/60 hover:bg-white shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-700 transition-colors"
             >
-              <div className="p-1.5 bg-white rounded-xl shadow-sm border border-amber-900/15 group-hover:shadow-md group-hover:scale-105 transition-all">
+              <span className="shrink-0 p-1.5 rounded-xl bg-white border border-amber-900/10 shadow-2xs">
                 <Image
                   src="/qr-tiberiu.webp"
-                  alt="QR Code Portofoliu Tiberiu Militaru"
-                  width={72}
-                  height={72}
-                  className="rounded-lg object-contain"
+                  alt="Cod QR către portofoliul T.M. Web & Software Solutions"
+                  width={56}
+                  height={56}
+                  className="block w-14 h-14 rounded-md object-contain"
                 />
-              </div>
-              <span className="font-mono text-[11px] font-medium text-amber-900 group-hover:text-amber-700 underline underline-offset-2 transition-colors">
-                www.tiberiumilitaru.ro
+              </span>
+              <span className="flex flex-col gap-0.5 leading-tight text-left min-w-0">
+                <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-600">
+                  Copyright &copy; {currentYear}
+                </span>
+                <span className="text-sm font-bold tracking-tight text-[#071330] truncate">
+                  T.M. Web &amp; Software Solutions
+                </span>
+                <span className="font-mono text-[11px] font-medium text-amber-900 group-hover:text-amber-700 underline underline-offset-2">
+                  www.tiberiumilitaru.ro
+                </span>
               </span>
             </a>
           </div>
